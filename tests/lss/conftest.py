@@ -1,6 +1,6 @@
 """Penumbra Luna's engine tests, run against the vendored copy in src/lss.
 
-The test files under tests/lss/ are copied unchanged from Penumbra Luna at commit 1e45c30
+The test files under tests/lss/ are copied unchanged from Penumbra Luna at commit 4f82aa9
 (tests/engine/ -> tests/lss/engine/, tests/contract/ -> tests/lss/contract/), so they can be
 re-copied whenever the engine is. This file is the only addition, and it is the only place that
 adapts them to this repo. It does two things at collection time, by test name:
@@ -35,6 +35,7 @@ DATA_TESTS: set[tuple[str, str]] = {
     ("test_global_layer.py", "test_horizon_at_apollo_11_on_the_global_layer"),
     ("test_global_layer.py", "test_ldem_128_height_at_the_apollo_lunar_modules"),
     ("test_global_layer.py", "test_real_label_matches_what_the_reader_assumes"),
+    ("test_global_layer.py", "test_no_missing_samples_on_rays_across_a_pole"),
     # LDEM_128 and the 240 m polar map (global far field where rays leave the polar map)
     (
         "test_global_layer.py",
@@ -52,6 +53,10 @@ DATA_TESTS: set[tuple[str, str]] = {
     ),
     ("test_terrain.py", "test_layer_metadata_matches_files"),
     ("test_terrain.py", "test_site01_height_agrees_across_layers"),
+    # PGDA product 90's whole 10 m polar map (area near field, read by window)
+    ("test_terrain_10m.py", "test_10m_header_matches_the_spec_and_dem_interface"),
+    ("test_terrain_10m.py", "test_window_heights_are_the_file_pixels"),
+    ("test_terrain_10m.py", "test_no_missing_samples_with_the_10m_near_field"),
 }
 
 # (file name, test function name) -> why it cannot pass here.

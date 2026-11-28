@@ -261,6 +261,77 @@ def test_polar_stereographic_facet_on_a_tilted_plane(pole, lon, aspect):
     assert (a - aspect + 180.0) % 360.0 - 180.0 == pytest.approx(0.0, abs=0.01)
 
 
+@pytest.mark.parametrize(
+    ("pole", "rho_m", "res"),
+    [
+        ("south", 600.0, 10.0),
+        ("south", 3_000.0, 80.0),
+        ("south", 151_700.0, 80.0),
+        ("north", 900.0, 10.0),
+    ],
+)
+@pytest.mark.parametrize("aspect", [0.0, 75.0, 200.0])
+def test_polar_facet_aspect_is_in_the_points_frame(pole, rho_m, res, aspect):
+    """A plane defined in the tangent frame of a point P off its pixel's centre
+    (a quarter pixel across the meridian, a third along it), sampled on the 3x3
+    window of that pixel: `_ps_facet` given P returns the plane's aspect in P's
+    frame within 0.001 deg, the frame of the Sun's azimuth at P. In the pixel
+    centre's frame (no P) it differs by the turn of the meridians between the
+    two positions: in size, the angle between their map positions seen from the
+    pole (atan2 of the cross and dot products).
+    The slope is the same in both frames and equals the engine's slope-only
+    value exactly."""
+    from lss.terrain.core import latlon_from_ps
+
+    slope = 7.0
+    # Pixel centre on the +y axis; P offset across (x) and along (y) the meridian.
+    x_c, y_c = 0.0, rho_m
+    x_p, y_p = x_c + 0.25 * res, y_c - res / 3.0
+    lat_p, lon_p = (float(v) for v in latlon_from_ps(x_p, y_p, pole))
+    z3 = np.empty((3, 3))
+    for i, dy in enumerate((res, 0.0, -res)):
+        for j, dx in enumerate((-res, 0.0, res)):
+            la, lo = (float(v) for v in latlon_from_ps(x_c + dx, y_c + dy, pole))
+            z3[i, j] = _plane(*_local_en(lat_p, lon_p, la, lo), slope, aspect)
+    s_p, a_p, engine, _ = fm._ps_facet(z3, x_c, y_c, res, pole, x_p, y_p)
+    s_c, a_c, _, _ = fm._ps_facet(z3, x_c, y_c, res, pole)
+    assert (a_p - aspect + 180.0) % 360.0 - 180.0 == pytest.approx(0.0, abs=1e-3)
+    assert s_p == s_c == engine
+    assert s_p == pytest.approx(slope, abs=0.01)
+    turn = math.degrees(math.atan2(x_c * y_p - y_c * x_p, x_c * x_p + y_c * y_p))
+    d = (a_c - a_p + 180.0) % 360.0 - 180.0
+    assert abs(d) == pytest.approx(abs(turn), abs=1e-6) and abs(turn) > 1e-3
+
+
+def test_polar_facet_at_the_pole_itself_is_refused():
+    """At the pole east and north are undefined, so a sloped facet whose point is
+    the pole has no aspect in its frame: ValueError (after the conventions). A
+    point 3 m from it on the same pixel gets one."""
+    z3 = np.array([[3.0, 2.0, 1.0], [3.0, 2.0, 1.0], [3.0, 2.0, 1.0]])
+    s, a, _, _ = fm._ps_facet(z3, 5.0, 5.0, 10.0, "south", 0.0, 0.0)
+    assert s > 0.0 and math.isnan(a)
+    with pytest.raises(ValueError, match="undefined at the pole"):
+        fm._conventions(s, a, "the pole")
+    s, a, _, _ = fm._ps_facet(z3, 5.0, 5.0, 10.0, "south", 3.0, 0.0)
+    assert fm._conventions(s, a, "3 m away") == (s, a)
+
+
+def test_default_layers_are_the_terrain_layers():
+    """compute_forcing defaults to TERRAIN_LAYERS: the engine's LAYERS_10M, i.e. its
+    default layers in order with the 10 m polar map inserted before the global
+    layer."""
+    import inspect
+
+    from lss.registry.terrain import GLOBAL_128, LAYERS, LAYERS_10M, POLAR_10M
+
+    assert fm.TERRAIN_LAYERS is LAYERS_10M
+    default = inspect.signature(compute_forcing).parameters["layers"].default
+    assert default is fm.TERRAIN_LAYERS
+    assert POLAR_10M in fm.TERRAIN_LAYERS and POLAR_10M not in LAYERS
+    assert tuple(s for s in fm.TERRAIN_LAYERS if s is not POLAR_10M) == LAYERS
+    assert fm.TERRAIN_LAYERS[-1] is GLOBAL_128
+
+
 def _lonlat_patch(lat, lon, slope, aspect, res_deg=1.0 / 128.0):
     """A LonLatGrid of three rows centred on (lat, lon), wide enough for the
     engine's matched east-west offset, holding a plane defined in the tangent
@@ -511,7 +582,8 @@ def demo(request):
 @pytest.mark.data
 def test_visible_fraction_matches_compute_visibility(demo):
     """The forcing's Sun samples are compute_visibility's Sun output on the same
-    grid, without its endpoint: fraction, azimuth and elevation exactly equal."""
+    grid and terrain layers (TERRAIN_LAYERS), without its endpoint: fraction,
+    azimuth and elevation exactly equal."""
     from lss.series import SeriesParams, compute_visibility
 
     end = demo.window_start + timedelta(seconds=demo.period_s)
@@ -522,6 +594,7 @@ def test_visible_fraction_matches_compute_visibility(demo):
         demo.window_start,
         end,
         SeriesParams(grid_step_s=demo.dt_s),
+        layers=fm.TERRAIN_LAYERS,
     )
     g = res.sun.grid
     assert g.t_s.size == demo.n_samples + 1
@@ -581,6 +654,7 @@ def test_distance_matches_the_engine_disc_radius(demo):
         demo.window_start,
         end,
         SeriesParams(grid_step_s=demo.dt_s),
+        layers=fm.TERRAIN_LAYERS,
     ).sun.grid
     r = body_radius_km("SUN") / np.sin(np.radians(g.radius_deg[:-1])) / fm.AU_KM
     np.testing.assert_allclose(demo.distance_au, r, rtol=1e-9)
@@ -614,13 +688,14 @@ def test_slope_matches_the_engine_slope_statistics(demo):
     fc: Facet = demo.facet
     assert fc.source == "terrain"
     if demo.lat < -80.0:
-        from lss.registry.terrain import POLAR_80M
+        from lss.registry.terrain import POLAR_10M
         from lss.terrain.core import ps_from_latlon
         from lss.terrain.slope import slope_stats
 
-        assert fc.layer == POLAR_80M.label and fc.resolution_m == 80.0
+        # 85 S 90 E lies on the 10 m map with its whole 5 km cap (TERRAIN_LAYERS).
+        assert fc.layer == POLAR_10M.label and fc.resolution_m == 10.0
         x, y = (float(v) for v in ps_from_latlon(demo.lat, demo.lon, "south"))
-        ref = slope_stats(POLAR_80M.dem().path, x, y, 200.0).at_point_deg
+        ref = slope_stats(POLAR_10M.dem().path, x, y, 200.0).at_point_deg
     else:
         from lss.terrain.global_layer import global_slope_stats
 
@@ -631,3 +706,94 @@ def test_slope_matches_the_engine_slope_statistics(demo):
     assert all(b > 0 for b in fc.baseline_m)
     assert demo.terrain_layers[0]["role"] == "near_field"
     assert demo.terrain_layers[0]["label"] == fc.layer
+
+
+@pytest.mark.data
+def test_polar_point_on_the_80m_map_has_its_earlier_facet():
+    """With the engine's default LAYERS (80 m near field) the point-frame aspect at
+    85 S 90 E is the one the forcing had before the engine's pixel-centre frame
+    (288.99954 deg, to 1e-5), and the slope is unchanged (1.969769280922001 deg,
+    exact). In the pixel centre's frame the aspect is 288.98443 deg."""
+    from lss.registry.terrain import LAYERS, POLAR_80M
+
+    if not _have_data():
+        pytest.skip("needs kernels and DEMs in LSS_DATA_DIR")
+    fc = fm.terrain_facet(*POLAR, POLAR_80M)
+    assert fc.layer == POLAR_80M.label
+    assert fc.slope_deg == 1.969769280922001
+    assert fc.aspect_deg == pytest.approx(288.99954, abs=1e-5)
+    f = compute_forcing(*POLAR, 1.0, START, a0=0.12, layers=LAYERS)
+    assert f.facet == fc and f.terrain_layers[0]["label"] == POLAR_80M.label
+
+
+def _have_10m() -> bool:
+    try:
+        from lss.datafiles import get
+
+        return _have_data() and get("ldem_83s_10m").path.is_file()
+    except (KeyError, OSError, ValueError):
+        return False
+
+
+@pytest.mark.data
+def test_facet_read_on_the_10m_map():
+    """The 3x3 facet read works on the 10 m layer the resolver returns (a window
+    of a file too large to load whole): its pixels equal the engine's own window
+    (`DemWindow.grid`) at the same place, the baseline is two 10 m pixels over
+    the scale factor, and the stack is 10 m to 5 km, then 80 m and 240 m (to
+    1e-12 m for the heights; exact otherwise)."""
+    import rasterio
+    from rasterio.windows import Window
+
+    from lss.registry.terrain import POLAR_10M, resolve
+    from lss.terrain.core import ps_from_latlon
+    from lss.terrain.slope import scale_factor
+
+    if not _have_10m():
+        pytest.skip("needs the 10 m polar map in LSS_DATA_DIR")
+    stack = resolve(*POLAR, 400_000.0, fm.TERRAIN_LAYERS)
+    assert [sl.spec.label for sl in stack.layers] == [
+        POLAR_10M.label,
+        "80 m polar map",
+        "240 m polar map",
+    ]
+    assert stack.layers[0].max_range_m == 5_000.0
+    spec = stack.layers[0].spec
+    fc = fm.terrain_facet(*POLAR, spec)
+    assert fc.layer == POLAR_10M.label and fc.file_id == "ldem_83s_10m"
+    x, y = (float(v) for v in ps_from_latlon(*POLAR, "south"))
+    dem = spec.dem()
+    m = dem.meta
+    c = math.floor((x - m["x0"]) / m["res"])
+    r = math.floor((m["y0"] - y) / m["res"])
+    with rasterio.open(dem.path) as d:
+        z3 = d.read(1, window=Window(c - 1, r - 1, 3, 3)).astype(np.float64)
+    g = dem.grid
+    gc = round((m["x0"] + c * m["res"] - g.x0) / g.res)
+    gr = round((g.y0 - (m["y0"] - r * m["res"])) / g.res)
+    np.testing.assert_allclose(
+        z3 * m["scale"] + m["offset"],
+        g.array[gr - 1 : gr + 2, gc - 1 : gc + 2],
+        rtol=0,
+        atol=1e-12,
+    )
+    k = float(
+        scale_factor(m["x0"] + (c + 0.5) * m["res"], m["y0"] - (r + 0.5) * m["res"])
+    )
+    assert fc.baseline_m == (20.0 / k, 20.0 / k)
+
+
+@pytest.mark.data
+def test_forcing_at_a_south_polar_point_uses_the_10m_near_field():
+    """compute_forcing's default stack at 85 S 90 E has the 10 m near field and the
+    resolver's "high" fidelity, with no missing horizon samples."""
+    if not _have_10m():
+        pytest.skip("needs the 10 m polar map in LSS_DATA_DIR")
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", HorizonGapWarning)
+        f = compute_forcing(*POLAR, 0.1, START, a0=0.12)
+    assert f.terrain_layers[0]["label"] == "10 m polar map"
+    assert f.terrain_layers[0]["max_range_m"] == 5_000.0
+    assert f.fidelity_tier == "high"
+    assert f.horizon_missing_samples == 0
+    assert f.facet.layer == "10 m polar map"

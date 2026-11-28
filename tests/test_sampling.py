@@ -460,7 +460,32 @@ def test_every_point_records_its_terrain_stack(draw):
         assert layers[-1]["max_range_m"] == 400_000.0
         assert SITE_TILE_DATASET_ID not in terrain_dataset_ids(r.terrain_layers)
     south = [r for r in draw.rows if r.band == "south_polar"]
-    assert all(json.loads(r.terrain_layers)[0]["resolution_m"] == 80.0 for r in south)
+    near = [json.loads(r.terrain_layers)[0]["resolution_m"] for r in south]
+    # South of 80 S the near field is the 10 m map where it holds the 5 km cap
+    # (TERRAIN_LAYERS), else the 80 m map; both occur in a draw this size.
+    assert set(near) == {10.0, 80.0}
+
+
+def test_stacks_come_from_the_forcing_layers(draw):
+    """Every row's stack is the resolver's over TERRAIN_LAYERS, the layers the
+    forcing uses (no data: the resolver only reads the catalog). Where the 10 m
+    map is the near field it holds every point within its 5 km of the row's
+    point, and it is used to exactly 5 km."""
+    from lss.registry.terrain import POLAR_10M, holds_cap, resolve
+    from lunar_thermal.forcing import TERRAIN_LAYERS
+    from lunar_thermal.sample_sites import _terrain_columns
+
+    for r in draw.rows[::7]:
+        stack = resolve(r.lat_deg, r.lon_deg, layers=TERRAIN_LAYERS)
+        assert _terrain_columns(stack) == (r.terrain_summary, r.terrain_layers)
+    for r in draw.rows:
+        layers = json.loads(r.terrain_layers)
+        on_10m = holds_cap(POLAR_10M, r.lat_deg, r.lon_deg, 5_000.0)
+        assert (layers[0]["label"] == POLAR_10M.label) == on_10m
+        if on_10m:
+            assert layers[0]["resolution_m"] == 10.0
+            assert layers[0]["max_range_m"] == 5_000.0
+            assert layers[1]["label"] == "80 m polar map"
 
 
 def test_writer_refuses_a_site_tile_stack(tmp_path, sites):
@@ -567,3 +592,41 @@ def test_rejection_rate_matches_excluded_area(draw, sites):
     _, frac = excluded_area(-90.0, -80.0, RADIUS, sites)
     se = math.sqrt(frac * (1 - frac) / st.n_drawn)
     assert abs(st.n_rejected / st.n_drawn - frac) < 4 * se
+
+
+@pytest.mark.data
+def test_a_south_polar_row_records_the_stack_its_forcing_uses(draw):
+    """For a south-polar training point on the 10 m map, the stack the sampler
+    records is the stack compute_forcing uses there (same layers, roles and ray
+    ranges), with the 10 m near field to 5 km (needs the kernels and the polar
+    maps, including the 10 m map; computes or loads one 0.1 m horizon)."""
+    import warnings
+
+    from lss.datafiles import get
+    from lunar_thermal.forcing import compute_forcing
+
+    ids = ("naif0012", "pck00010", "de421_spk", "moon_pa_de421", "moon_fk")
+    ids += ("moon_assoc_me", "ldem_80s_80m", "ldem_60s_240m", "ldem_83s_10m")
+    if not all(get(i).path.is_file() for i in ids):
+        pytest.skip("needs kernels and the polar maps in LSS_DATA_DIR")
+    row = next(
+        r
+        for r in draw.rows
+        if r.band == "south_polar"
+        and json.loads(r.terrain_layers)[0]["label"] == "10 m polar map"
+    )
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        f = compute_forcing(
+            row.lat_deg,
+            row.lon_deg,
+            0.1,
+            datetime(2027, 1, 1, tzinfo=UTC),
+            a0=row.albedo_A0,
+        )
+    keys = ("label", "role", "resolution_m", "min_range_m", "max_range_m")
+    recorded = [{k: layer[k] for k in keys} for layer in json.loads(row.terrain_layers)]
+    used = [{k: layer[k] for k in keys} for layer in f.terrain_layers]
+    assert recorded == used
+    assert used[0]["resolution_m"] == 10.0 and used[0]["max_range_m"] == 5_000.0
+    assert f.horizon_missing_samples == 0
