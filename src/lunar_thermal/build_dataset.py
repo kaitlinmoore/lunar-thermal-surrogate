@@ -164,9 +164,10 @@ from lunar_thermal.solver import GridSettings, SpinupSettings, solve_periodic
 #: or meaning changes.
 FORMAT_VERSION = "1"
 
-#: Ground-truth spatial grid: 40 layers per skin depth and growth 20 (H-003's
-#: convergence study: about 0.046 K maximum surface error, against 0.19 K at
-#: the solver defaults), and the bottom at 25 skin depths of the deep material
+#: Ground-truth spatial grid: 40 layers per skin depth and growth 20 (the
+#: solver's grid-convergence study, docs/methodology.md, "Ground-truth
+#: solver": about 0.046 K maximum surface error, against 0.19 K at the solver
+#: defaults), and the bottom at 25 skin depths of the deep material
 #: (1.77 m for one lunation, the same for every H: the deep skin depth is
 #: evaluated far below the density profile). That puts the deepest output,
 #: 1.30 m, about 7 deep skin depths above the bottom. Doubling the column
