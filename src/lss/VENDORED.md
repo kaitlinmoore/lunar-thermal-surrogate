@@ -5,9 +5,9 @@
 | | |
 |---|---|
 | Source repo | https://github.com/kaitlinmoore/nasa-lunar-site-scout |
-| Source commit | `1e45c30` (`1e45c30b62081d6153225f54142648a99ac95552`) |
-| Copied | 2026-11-25, from the git blobs at that commit (`git cat-file blob 1e45c30:<path>`), so the bytes match the commit exactly |
-| License | Apache-2.0, kept: `LICENSE` in this folder is Penumbra Luna's `LICENSE` at `1e45c30`, unchanged (identical since the first copy) |
+| Source commit | `4f82aa9` (`4f82aa90bb3bcbecfef118c60ffe6fb57dc7355f`) |
+| Copied | 2026-11-28, from the git blobs at that commit (`git cat-file blob 4f82aa9:<path>`), so the bytes match the commit exactly |
+| License | Apache-2.0, kept: `LICENSE` in this folder is Penumbra Luna's `LICENSE` at `4f82aa9`, unchanged (identical since the first copy) |
 
 ## Copy history
 
@@ -16,6 +16,13 @@
 | 2026-11-23 | `aef153a` | first copy |
 | 2026-11-23 | `9d0c648` | re-copied `registry/terrain.py`, `horizon/core.py` and `horizon/cache.py`; every other file is identical at both commits (checked file by file against the blobs) |
 | 2026-11-25 | `1e45c30` | re-copied 18 files. Code changed in four: `terrain/slope.py`, `terrain/global_layer.py`, `series/core.py`, `series/__init__.py`. The other 14 changed in wording only: comments, docstrings, pydantic `Field` descriptions (`contract/models.py`) and `DataFile` notes (`datafiles.py`); checked by comparing each file's syntax tree with docstrings removed (and those two kinds of string masked), and the two YAML files parsed. `__init__.py`, `config.py`, `ephem/__init__.py`, `horizon/__init__.py`, `registry/__init__.py`, `registry/rois.py`, `terrain/__init__.py` and `LICENSE` are identical at both commits |
+| 2026-11-28 | `4f82aa9` | re-copied 6 files, all with code changes (syntax trees compared with docstrings removed): `datafiles.py`, `registry/terrain.py`, `terrain/__init__.py`, `terrain/core.py`, `terrain/global_layer.py`, `terrain/slope.py`. The other 20 files and `LICENSE` are identical at both commits. No new import outside the copied set (besides `rasterio`, already used by `terrain/core.py`) |
+
+Upstream commits from `1e45c30` to `4f82aa9` (all three touch the copied files or tests):
+
+- `c65459c`: the PGDA product 90 10 m south polar map (Barker et al. 2023) as an opt-in area near field. `DataFile("ldem_83s_10m")` in a new `nearfield` group, with a new optional `DataFile.sha256` that `scripts/fetch_data.py` checks on download and with `--verify`; `WindowedLayerSpec` and `POLAR_10M` (used to 5 km), read by window around each point (`DemWindow` in `terrain/core.py`: `.path` and `.meta` are the whole file's, `.grid` the window); `LAYERS_10M` (the default `LAYERS` leave it out, so every default stack and horizon cache key is unchanged); `resolve` keeps the 10 m map only where it holds every point within 5 km (`holds_cap`, with `cap_circle` factored out); `fidelity()` gives "high" for a near field of 10 m or finer. Penumbra Luna methodology §1.2, §3.2.
+- `4273149`: horizon windows of `LDEM_128` that reach a pole add the edge line again beyond it, half-way round (`window(..., across_poles=True)`, used by `cached_window`), so rays crossing a pole have no missing samples (were 2 to 1,375 of 30,164,400 from 77°N to 89.9°N). Horizons that had data are bit-identical; slope windows are unchanged (default `across_poles=False`). Methodology §3.5.
+- `4f82aa9`: `slope_aspect(..., frame_x_m=, frame_y_m=)` turns the gradient to east and north at another map position (e.g. the point inside its pixel); the default and the slope are unchanged. Methodology §5.6.2.
 
 Upstream commits from `9d0c648` to `1e45c30` that touch the copied files or tests (none between `9d0c648` and `8089a50` do; `1e45c30` itself changes only the web API, which is not copied):
 
@@ -70,11 +77,11 @@ No module in the copied set imports any left-out module (checked with grep over 
 
 ## Engine tests and the fetch script
 
-Also copied unchanged from Penumbra Luna, outside this folder. Every copied file is identical to Penumbra Luna at `1e45c30`. At that copy, `test_ephem.py`, `test_global_layer.py`, `test_horizon.py`, `test_sites_apollo.py`, `test_sites_artemis.py`, `test_slope.py`, `test_slope_lonlat.py` and `test_terrain.py` were re-copied, most for wording only; `test_slope_lonlat.py` gained the matched-baseline tests, and `test_aspect.py` is new:
+Also copied unchanged from Penumbra Luna, outside this folder. Every copied file is identical to Penumbra Luna at `4f82aa9`. At that copy, `scripts/fetch_data.py` (the `nearfield` group and the pinned SHA-256 check), `test_aspect.py` (the frame position) and `test_global_layer.py` (rays across a pole) were re-copied, and `test_terrain_10m.py` is new. At the `1e45c30` copy, `test_ephem.py`, `test_global_layer.py`, `test_horizon.py`, `test_sites_apollo.py`, `test_sites_artemis.py`, `test_slope.py`, `test_slope_lonlat.py` and `test_terrain.py` were re-copied, most for wording only; `test_slope_lonlat.py` gained the matched-baseline tests, and `test_aspect.py` is new:
 
 - `scripts/fetch_data.py`: downloads the engine's data into `LSS_DATA_DIR` from the catalog in `lss/datafiles.py`, so this repo can rebuild its data on its own. `--verify` re-hashes local files against `LSS_DATA_DIR/MANIFEST.json`.
 - Engine tests, Penumbra Luna `tests/engine/` → `tests/lss/engine/` and `tests/contract/` → `tests/lss/contract/`:
-  - engine: `test_aspect.py`, `test_ephem.py`, `test_global_layer.py`, `test_horizon.py`, `test_series.py`, `test_sites_apollo.py`, `test_sites_artemis.py`, `test_slope.py`, `test_slope_lonlat.py`, `test_terrain.py`, `test_terrain_views.py`
+  - engine: `test_aspect.py`, `test_ephem.py`, `test_global_layer.py`, `test_horizon.py`, `test_series.py`, `test_sites_apollo.py`, `test_sites_artemis.py`, `test_slope.py`, `test_slope_lonlat.py`, `test_terrain.py`, `test_terrain_10m.py`, `test_terrain_views.py`
   - contract: `conftest.py`, `test_config.py`, `test_registry.py`
 
 `tests/lss/conftest.py` is this repo's own file. It marks the tests that read `LSS_DATA_DIR` with `data` and deselects six tests by name, with the reason for each written in the file:
@@ -87,7 +94,7 @@ Engine test files left out:
 
 | Penumbra Luna file | Why |
 |---|---|
-| `tests/engine/test_datafiles.py` | loads `scripts/fetch_data.py` from `REPO_ROOT` at import time; `REPO_ROOT` is `src/` here, so the whole file fails to collect |
+| `tests/engine/test_datafiles.py` | loads `scripts/fetch_data.py` from `REPO_ROOT` at import time; `REPO_ROOT` is `src/` here, so the whole file fails to collect (this includes upstream's tests of the pinned SHA-256 check) |
 | `tests/engine/test_horizon_lonlat.py` | imports `tests.engine.test_horizon`, a package path that only exists in Penumbra Luna's layout |
 | `tests/engine/test_sites_mazarico_text.py` | compares Penumbra Luna's served results (its `cache/`, not copied) with published text; those tests can only skip here |
 | `tests/engine/test_metrics.py`, `test_elevation_band.py`, `test_synthetic_e2e.py`, `test_high_elevation.py` | import `lss.metrics` (not copied); `test_high_elevation.py` uses `lss.metrics.core.azimuth_arc` for its zenith-pass tests. `test_metrics.py` also holds upstream's tests of `compute_visibility(..., bodies=...)`; here `tests/test_forcing.py` checks that the Sun-only call equals a full call at two points |
@@ -106,7 +113,7 @@ c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4  LICENSE
 f765c47bcce521927b6e56e93a0cf1002ad8de7b34501d854bf7f8156934feaa  config.py
 73be7685e75298733987fe46ddb29926af9874a9990fa3d1525bba3779c088c5  contract/__init__.py
 a220b7667a84296d54669f511cdec97915328c0acaaceca4c477e6326a2739cc  contract/models.py
-19a6866d4e16f01ac4e95acd2b3b779da1d57b344669233e59263a9944f07462  datafiles.py
+ec9f238776464b40384b295bff7c4c0da258b7c1f3a172dcfeb90e1ded94952a  datafiles.py
 609e5c7adda21fc8c9e39d5c90625a832101518776501ef1db2a022e9a8f2a3f  ephem/__init__.py
 d8f8f4c2e5bb7de689e1ae3d05fa6c6f0828fafdd66aebe201b08e5a47c134e5  ephem/core.py
 b6dc2cddc922041e461697f976ae99da1f8cb9b096322fcea5adef6bff8578d2  horizon/__init__.py
@@ -118,13 +125,13 @@ ea64bb1742ac8c94a9c0e2f1ca259d96e9b99d7e990eaf3b9a52fc8879d5d10b  horizon/core.p
 abf4aad6197c3e76042047c3ad261da3d827f309a5a7cf126ea534039915b839  registry/rois.py
 19baeb94bddba8f909c6b480499054ce11d622a7d4b52871af7ea796019adea2  registry/sites.py
 900fee9a0d1f92e9d7c68563e68e3d6a37048d3c639aae02ff0c575ecbc013a6  registry/sites.yaml
-432a28c8e5c2261e2e59780b0f1dabde9139de021331baa2372945956f0cc0cf  registry/terrain.py
+f5fb9a2030fc62922896a581ad367de4a405acf0b0a1655760a29cc11a7f750e  registry/terrain.py
 f2afa7c67839dd7a95264e096e64a1c1c1d7adf2f70e313c4f2b80b9bd5ff196  series/__init__.py
 85d0bd016738666898d5f9bd96c1a850584abd0fc3c77d9803de7fa7d8f5458a  series/core.py
 d22357572ffd1b7dfa0cfbdd22e0547e23c9f7a64b2c14743cfc29c9c11cbaa8  series/disc.py
-3ed362d23b6819002cce88df4f97068532f5581cfab89a28cb75238c692991df  terrain/__init__.py
-0cc889f1fe79b93537ad19bdbb27f05a5fecfaa9c43a821b3a8f8f469d64f076  terrain/core.py
-7ee9a9b58437abde3ccdd9fb0824f278463019cc4e4b06a36461b2be1c0231e2  terrain/global_layer.py
-f883ce377e32cc7908770f44fb438c532372a336ed13782920bd463d83ab1289  terrain/slope.py
+48069bb07eab4f4c36afbb861dc00f646c5410b99006fa9066998940d106dd76  terrain/__init__.py
+0a386b1bb951bd69652e3b8707396cf60052bd592a45f64efb9e069d06271223  terrain/core.py
+236903b6f08a29c7489587fa15b5008079e3e24d2e76dd54907a5c3fdbdad44f  terrain/global_layer.py
+3c5bc712ec9a296b1f5bf404ad01ac6809e41259873f233a20ec333e1bf68247  terrain/slope.py
 3339eba0c9ee05333d02eb7b9856348227b40ff0bf0eaf2ee09051d047dbf568  terrain/views.py
 ```

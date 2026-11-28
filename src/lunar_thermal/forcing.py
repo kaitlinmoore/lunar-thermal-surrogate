@@ -41,13 +41,19 @@ Conventions (the engine's, `lss.ephem.core`; tested in `tests/test_forcing.py`):
   Aspect is the azimuth the facet faces: the downhill direction. On a
   southern-hemisphere point an equator-facing slope has aspect 0 (north).
 
+Terrain: `TERRAIN_LAYERS`, the engine's layers with the 10 m south polar map
+as an area near field to 5 km where it holds the whole 5 km cap (the engine's
+`LAYERS_10M`); elsewhere the engine's default stack.
+
 Slope and aspect come from the engine (`lss.terrain.slope`, ``SLOPE_VERSION``
 2), on the near-field terrain layer that its resolver
 (`lss.registry.terrain.resolve`) picks for the point: `slope_aspect` on the
 polar stereographic maps and `slope_aspect_lonlat` on the global map. Both
 take central differences over the pixel containing the point. On a polar map
-the baseline is two pixels in each direction (160 m on the 80 m map, 480 m
-on the 240 m map). On the 237 m global map it is 474 m north-south and a
+the baseline is two pixels in each direction (20 m on the 10 m map, 160 m on
+the 80 m map, 480 m on the 240 m map), and the aspect is turned to east and
+north at the point itself (`slope_aspect`'s ``frame_x_m``, ``frame_y_m``), the
+frame of the Sun's azimuth. On the 237 m global map it is 474 m north-south and a
 matched east-west baseline of ``2 n`` pixels, ``n = round(1 / cos(lat))``
 (``n = 1`` below 48.19 deg), so slopes don't inflate near the poles. This
 module only reads the pixels and applies two conventions: aspect 0 on a flat
@@ -84,7 +90,7 @@ from lss.datafiles import get as datafile
 from lss.ephem import MOON_RADIUS_M, OutOfCoverage, coverage_utc, topocentric, utc_to_et
 from lss.horizon import HorizonParams
 from lss.horizon.cache import cache_path, key_spec
-from lss.registry.terrain import LAYERS, GlobalLayerSpec, LayerSpec, resolve
+from lss.registry.terrain import LAYERS_10M, GlobalLayerSpec, LayerSpec, resolve
 from lss.series import SeriesParams, compute_visibility
 from lss.terrain.core import LonLatGrid, ps_from_latlon
 from lss.terrain.global_layer import LDEM_128, window
@@ -119,8 +125,22 @@ DEFAULT_SAMPLES = round(SYNODIC_MONTH_S / 3600.0)
 
 #: Where the vendored engine came from (src/lss/VENDORED.md).
 ENGINE_SOURCE = (
-    "github.com/kaitlinmoore/nasa-lunar-site-scout@1e45c30 (src/lss, unchanged)"
+    "github.com/kaitlinmoore/nasa-lunar-site-scout@4f82aa9 (src/lss, unchanged)"
 )
+
+#: The terrain layers this repo trains and evaluates on: the engine's
+#: `LAYERS_10M`, its default `LAYERS` plus the PGDA product 90 10 m south
+#: polar map (Barker et al. 2023) as an area near field. The resolver uses the
+#: 10 m map to 5 km wherever it holds every point within 5 km of the location
+#: (every point south of 84 S, about half of those at 83-82 S, fewer out to
+#: 80 S along the map's diagonals), after any 5 m site tile and before the 80 m
+#: map; everywhere else
+#: the stack is the default one. `compute_forcing` and the training-point
+#: sampler (`lunar_thermal.sample_sites`) both use it, so a point's recorded
+#: stack is the one its forcing used. Pass the engine's default
+#: `lss.registry.terrain.LAYERS` to `compute_forcing` for the 80 m near field
+#: instead (held-out comparisons do).
+TERRAIN_LAYERS: tuple[LayerSpec, ...] = LAYERS_10M
 
 
 class HorizonGapWarning(UserWarning):
@@ -263,19 +283,38 @@ def _conventions(slope: float, aspect: float, where: str) -> tuple[float, float]
 
 
 def _ps_facet(
-    z3: NDArray[np.float64], x_c: float, y_c: float, res: float, pole: str
+    z3: NDArray[np.float64],
+    x_c: float,
+    y_c: float,
+    res: float,
+    pole: str,
+    x_p: float | None = None,
+    y_p: float | None = None,
 ) -> tuple[float, float, float, tuple[float, float]]:
     """Engine facet on a 3x3 polar stereographic window centred on the point's pixel.
 
     ``z3`` rows run down the map (row 0 is the largest y), columns along +x,
     as the GeoTIFF stores them; ``(x_c, y_c)`` is the centre pixel's centre.
-    Slope and aspect are `lss.terrain.slope.slope_aspect` (east and north at
-    the pixel's own position); the engine slope is `slope_deg` with the
-    scale factor at that position. Returns (slope, aspect, engine slope,
-    baseline) with the engine's NaN conventions; `_conventions` applies this
-    module's.
+    ``(x_p, y_p)`` is the point itself, inside that pixel (default: the
+    pixel's centre). Slope and aspect are `lss.terrain.slope.slope_aspect`:
+    the gradient and slope are the pixel's, and the aspect is turned to east
+    and north at the point's own position (``frame_x_m``, ``frame_y_m``), the
+    frame the Sun's azimuth is computed in. The engine slope is `slope_deg`
+    with the scale factor at the pixel's centre. Returns (slope, aspect,
+    engine slope, baseline) with the engine's NaN conventions;
+    `_conventions` applies this module's.
     """
-    s, a = slope_aspect(z3, res, np.array([[x_c]]), np.array([[y_c]]), pole)
+    if x_p is None or y_p is None:
+        x_p, y_p = x_c, y_c
+    s, a = slope_aspect(
+        z3,
+        res,
+        np.array([[x_c]]),
+        np.array([[y_c]]),
+        pole,
+        frame_x_m=x_p,
+        frame_y_m=y_p,
+    )
     k = float(scale_factor(x_c, y_c))
     engine = float(slope_deg(z3, res, k)[0, 0])
     ground = 2.0 * res / k  # the engine's baseline: two pixels, map step / k
@@ -363,19 +402,25 @@ def terrain_facet(lat: float, lon: float, spec: LayerSpec) -> Facet:
 
     Raises:
         ValueError: The pixel or a neighbour has no data or lies on the
-            map's edge, or the engine gives no slope there: on the global map
+            map's edge, or the engine gives no aspect or slope there: a
+            sloped facet at exactly a pole on a polar map; on the global map
             within 0.0081 deg (246 m) of either pole (see
-            `_lonlat_facet`; docs/methodology.md, "Forcing"). With the
-            default layers only the north pole is affected: no polar map
-            covers it, while the south pole lies on the 80 m map, whose
-            pixel centres are never on the pole, so the engine gives a slope
-            and aspect there.
+            `_lonlat_facet`; docs/methodology.md, "Forcing"). The global map
+            is never the near field near the south pole (the polar maps
+            cover it), so only the north is affected by that one.
 
     On a polar map the engine turns the map gradient into east and north at
-    the pixel's centre, so the aspect is in that pixel's frame. It differs
-    from the point's own frame (in which the Sun's azimuth is computed) by
-    the angle the two subtend at the pole: 0.015 deg at 85 S 90 E, about
-    3 deg within 1 km of the pole on the 80 m map.
+    the point's own position (`slope_aspect`'s ``frame_x_m``, ``frame_y_m``),
+    the frame in which the Sun's azimuth is computed; the gradient and slope
+    are the pixel's. In the pixel centre's frame (the engine's default) the
+    aspect would differ by the angle the two positions subtend at the pole:
+    0.015 deg at 85 S 90 E on the 80 m map, about 3 deg within 1 km of the
+    pole. At the pole itself east and north are undefined, so a sloped facet
+    there raises `ValueError`.
+
+    The 10 m map is read the same way as the other polar maps: its layer's
+    `dem()` is a `lss.terrain.core.DemWindow`, whose ``meta`` and ``path``
+    are the whole file's, and the 3x3 block is read from the file directly.
     """
     if isinstance(spec, GlobalLayerSpec):
         from lss.terrain.global_layer import open_image
@@ -405,7 +450,9 @@ def terrain_facet(lat: float, lon: float, spec: LayerSpec) -> Facet:
             raise ValueError(f"no terrain data around ({lat}, {lon}) on {spec.label}")
         x_c = m["x0"] + (c + 0.5) * m["res"]
         y_c = m["y0"] - (r + 0.5) * m["res"]
-        slope, aspect, engine, baseline = _ps_facet(z3, x_c, y_c, m["res"], spec.pole)
+        slope, aspect, engine, baseline = _ps_facet(
+            z3, x_c, y_c, m["res"], spec.pole, x, y
+        )
     slope, aspect = _conventions(slope, aspect, f"({lat}, {lon}) on {spec.label}")
     if slope != engine:
         raise RuntimeError(
@@ -546,7 +593,7 @@ def compute_forcing(
     slope_deg: float | None = None,
     aspect_deg: float | None = None,
     horizon_params: HorizonParams | None = None,
-    layers: tuple[LayerSpec, ...] = LAYERS,
+    layers: tuple[LayerSpec, ...] = TERRAIN_LAYERS,
     albedo_a: float = ALBEDO_A,
     albedo_b: float = ALBEDO_B,
     solar_constant: float = SOLAR_CONSTANT,
@@ -568,7 +615,9 @@ def compute_forcing(
             near-field terrain layer (`terrain_facet`).
         horizon_params: The engine's horizon settings (default: its converged
             defaults). Part of the horizon cache key.
-        layers: Terrain layers the resolver may choose from (default: all).
+        layers: Terrain layers the resolver may choose from (default:
+            `TERRAIN_LAYERS`, the engine's layers with the 10 m south polar
+            near field; the engine's default `LAYERS` give the 80 m one).
             With a custom list the engine may refuse the point and raise
             `lss.horizon.HorizonUnavailable` with the reason.
         albedo_a, albedo_b, solar_constant: Table A1 values by default.

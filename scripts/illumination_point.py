@@ -14,8 +14,8 @@ Everything physical comes from the vendored Penumbra Luna engine (`src/lss`, unc
   240 m south-polar maps, or the 237 m global LOLA map off the polar maps);
 - `lss.horizon.cached_horizon` ray-casts the horizon out to 400 km, or loads it from
   `LSS_DATA_DIR/cache/horizon/` if this point and height were computed before;
-- `lss.series.compute_visibility` samples the Sun (and the Earth, which this script does not keep) with
-  SPICE and cuts the limb-darkened disc with that horizon.
+- `lss.series.compute_visibility` samples the Sun alone (`bodies=("SUN",)`; the Earth is not computed)
+  with SPICE and cuts the limb-darkened disc with that horizon.
 
 This script only chooses inputs, times the two steps, and writes the arrays the engine returns. It adds
 no physics. Absorbed flux (albedo, incidence on sloped ground) is a separate step, not done here.
@@ -50,7 +50,7 @@ SYNODIC_MONTH_DAYS = 29.530589
 
 # Where the vendored engine came from, recorded in every output file for provenance.
 ENGINE_SOURCE = (
-    "github.com/kaitlinmoore/nasa-lunar-site-scout@1e45c30 (src/lss, unchanged)"
+    "github.com/kaitlinmoore/nasa-lunar-site-scout@4f82aa9 (src/lss, unchanged)"
 )
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -106,7 +106,9 @@ def run(
     t0 = time.perf_counter()
     hz = cached_horizon(lat, lon, height_m, hparams, recompute=recompute_horizon)
     t1 = time.perf_counter()
-    res = compute_visibility(lat, lon, height_m, start, end, sparams, hparams)
+    res = compute_visibility(
+        lat, lon, height_m, start, end, sparams, hparams, bodies=("SUN",)
+    )
     t2 = time.perf_counter()
 
     sun = res.sun

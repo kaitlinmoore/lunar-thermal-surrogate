@@ -22,8 +22,9 @@ What it does, in order:
 5. **Per-point parameters.** H and A0 are properties of the place, so they are
    drawn once per point; four lunation-long window starts per point.
 6. **Terrain source.** Each point's terrain stack comes from the vendored
-   resolver (`lss.registry.terrain.resolve`): which DEM layers its horizon will
-   use, over which ray ranges. This only labels the point; horizons are the
+   resolver (`lss.registry.terrain.resolve`) over the same layers the forcing
+   uses (`lunar_thermal.forcing.TERRAIN_LAYERS`): which DEM layers its horizon
+   will use, over which ray ranges. This only labels the point; horizons are the
    dataset builder's job.
 7. **Manifest.** One CSV row per point (`MANIFEST_FIELDS`), plus a JSON file of
    the configuration. `write_manifest` re-checks the exclusion against the
@@ -64,6 +65,7 @@ from numpy.typing import ArrayLike, NDArray
 from lss.registry.sites import load_sites
 from lss.registry.terrain import TerrainStack, resolve
 from lss.terrain.core import MOON_RADIUS_M
+from lunar_thermal.forcing import TERRAIN_LAYERS
 
 #: Version of this sampler and its manifest schema. Recorded on every row. Bump
 #: it when a change would give a different manifest for the same seed and
@@ -674,7 +676,7 @@ def sample_training_points(
         offsets.sort(axis=1)
 
         for k in range(n):
-            stack = resolve(float(lat[k]), float(lon[k]))
+            stack = resolve(float(lat[k]), float(lon[k]), layers=TERRAIN_LAYERS)
             summary, layers = _terrain_columns(stack)
             starts = tuple(
                 _iso(config.window_start_min + timedelta(seconds=int(s)))
@@ -741,7 +743,9 @@ def sample_near_sites(
                 bearing = (rotation + j * step) % 360.0
                 lat, lon = destination(site.lat_deg, site.lon_deg, bearing, ring)
                 d, i = nearest_site(lat, lon, sites)
-                summary, layers = _terrain_columns(resolve(lat, lon))
+                summary, layers = _terrain_columns(
+                    resolve(lat, lon, layers=TERRAIN_LAYERS)
+                )
                 out.append(
                     AnalysisPoint(
                         point_id=f"analysis-{site.id}-{ring / 1000:g}km-{j:02d}",
