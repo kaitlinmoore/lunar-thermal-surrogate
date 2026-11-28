@@ -10,8 +10,10 @@ internal grid (60 s by default), plus the terrain horizon profile the fraction w
 Everything physical comes from the vendored Penumbra Luna engine (`src/lss`, unchanged; see
 `src/lss/VENDORED.md`):
 
-- `lss.registry.terrain.resolve` picks the terrain layers that cover the point (5 m site map, 80 m and
-  240 m south-polar maps, or the 237 m global LOLA map off the polar maps);
+- `lss.registry.terrain.resolve` picks the terrain layers that cover the point (5 m site map, the 10 m
+  south-polar map to 5 km where it holds the whole 5 km cap, 80 m and 240 m south-polar maps, or the
+  237 m global LOLA map off the polar maps), from `lunar_thermal.forcing.TERRAIN_LAYERS`, the same
+  layers the forcing uses;
 - `lss.horizon.cached_horizon` ray-casts the horizon out to 400 km, or loads it from
   `LSS_DATA_DIR/cache/horizon/` if this point and height were computed before;
 - `lss.series.compute_visibility` samples the Sun alone (`bodies=("SUN",)`; the Earth is not computed)
@@ -43,6 +45,7 @@ from lss.horizon import HorizonParams, cached_horizon
 from lss.horizon.cache import cache_path, key_spec
 from lss.registry.terrain import resolve
 from lss.series import SeriesParams, compute_visibility
+from lunar_thermal.forcing import TERRAIN_LAYERS
 
 # Mean synodic month (new Moon to new Moon), in days. A single lunation is the forcing period the
 # surrogate is trained on; at the poles it is not exactly periodic (seasons), see the planning package.
@@ -95,7 +98,7 @@ def run(
         HorizonParams()
     )  # the engine's converged defaults (Penumbra Luna methodology section 3.2)
     sparams = SeriesParams(grid_step_s=grid_step_s)
-    stack = resolve(lat, lon, hparams.max_range_m)
+    stack = resolve(lat, lon, hparams.max_range_m, TERRAIN_LAYERS)
 
     cached = (
         not recompute_horizon
@@ -104,10 +107,20 @@ def run(
     # Horizon first, on its own, so its cost (paid once per point and height) is timed separately from
     # the series (paid once per time window). compute_visibility then loads it from the cache.
     t0 = time.perf_counter()
-    hz = cached_horizon(lat, lon, height_m, hparams, recompute=recompute_horizon)
+    hz = cached_horizon(
+        lat, lon, height_m, hparams, TERRAIN_LAYERS, recompute=recompute_horizon
+    )
     t1 = time.perf_counter()
     res = compute_visibility(
-        lat, lon, height_m, start, end, sparams, hparams, bodies=("SUN",)
+        lat,
+        lon,
+        height_m,
+        start,
+        end,
+        sparams,
+        hparams,
+        TERRAIN_LAYERS,
+        bodies=("SUN",),
     )
     t2 = time.perf_counter()
 
