@@ -29,7 +29,12 @@ from lss.ephem import OutOfCoverage
 from lss.horizon import HorizonUnavailable
 from lunar_thermal import build_dataset as B
 from lunar_thermal.forcing import Facet, Forcing, HorizonGapWarning
-from lunar_thermal.sample_sites import ManifestRow, SamplingConfig, write_manifest
+from lunar_thermal.sample_sites import (
+    SAMPLER_VERSION,
+    ManifestRow,
+    SamplingConfig,
+    write_manifest,
+)
 from lunar_thermal.solver import GridSettings, SpinupSettings
 
 #: Coarse, fast settings: 48 samples a window, a coarse grid as deep as the
@@ -148,7 +153,7 @@ def row(k: int, lon: float, split: str = "train", band: str = "mid") -> Manifest
         terrain_summary="test map near field",
         terrain_layers="[]",
         seed=0,
-        sampler_version="1",
+        sampler_version=SAMPLER_VERSION,
     )
 
 
@@ -403,10 +408,13 @@ def test_horizon_stage_records_every_point_and_is_skipped_when_done(tmp_path):
 def test_analysis_only_rows_are_refused(tmp_path):
     m = manifest(tmp_path, ok_rows(3))
     text = m.read_text()
-    lines = text.splitlines()
-    assert lines[2].endswith(",false")
-    lines[2] = lines[2][: -len("false")] + "true"
-    m.write_text("\n".join(lines) + "\n")
+    with m.open(newline="") as f:
+        table = list(csv.reader(f))
+    col = table[0].index("analysis_only")
+    assert table[2][col] == "false"
+    table[2][col] = "true"
+    with m.open("w", newline="") as f:
+        csv.writer(f, lineterminator="\n").writerows(table)
     with pytest.raises(ValueError, match="analysis-only"):
         run(tmp_path, [], manifest_path=m)
     assert not (tmp_path / "ds").exists()
