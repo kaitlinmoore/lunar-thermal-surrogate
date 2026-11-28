@@ -468,45 +468,47 @@ Code: `scripts/horizon_similarity.py`, with its points from `sample_similarity_p
 
 **Per point.** The horizon from the engine (`cached_horizon`) over the training terrain (`TERRAIN_LAYERS`), observer height 0.1 m, default horizon settings (0.1° azimuth steps, 400 km). Forcing from `compute_forcing` with A0 = 0.12 and the point's own facet, for one window per anchor: one instant per band is drawn from the seed, and the anchor's window starts at the first local midnight at the anchor at or after it. The anchor's partners use the same window, so both points of a pair see the Sun at the same clock times; a background pair (A, B) uses A's window for both. Surface temperature from `solve_periodic` at the default grid with H = 0.068 m. All 1,800 horizons have zero missing samples, and every solve converged. One partner (`south_polar`, 35 km, at 79.995°S 92.26°E) has no forcing: it lies in the 80 m map's edge pixel, where `terrain_facet` refuses ("not inside 80 m polar map's interior"); that one pair is left out.
 
-**Per pair**, six dissimilarities, each 0 for identical points: horizon RMS difference over azimuth (deg) and 1 − r (r the correlation of the two profiles); flux RMS difference divided by the pair's mean flux, and the difference in sunlit fraction (share of samples with absorbed flux > 0); surface-temperature RMS and maximum difference (K). Two supplementary sets, labelled as such, help read them:
-- *same local time*: the flux and temperature measures with the second point's series re-started at its own local midnight (rolled by the hour-angle difference, treating the window as periodic, as the solver does). Training windows start at each point's own local midnight, so this is the comparison a training sample near a test point would actually present. At the same clock time, two points at different longitudes are at different local times, and the background is dominated by that: day against night in the mid band;
-- *flat facet*: the flux and temperature measures with both points on a level facet, which removes the point's own 2-pixel slope and leaves the horizon's effect.
+**Per pair**, six dissimilarities, each 0 for identical points: horizon RMS difference over azimuth (deg) and 1 − r (r the correlation of the two profiles); flux RMS difference divided by the pair's mean flux, and the difference in sunlit fraction (share of samples with absorbed flux > 0); surface-temperature RMS and maximum difference (K).
+
+**Primary comparison: same local time.** The flux and temperature measures compare the two points at the same local time: the second point's series is re-started at its own local midnight (rolled by the hour-angle difference, treating the window as periodic, as the solver does). Training windows start at each point's own local midnight, so this is the comparison that matches the training data: what a training sample near a test point would actually present. Sunlit fraction is the same under either comparison (a roll doesn't change it), and the horizon measures have no time. Two supplementary sets, labelled as such, help read them:
+- *same clock time*: the flux and temperature measures with both series over the same clock times, as computed. Two points at different longitudes are then at different local times, and the background is dominated by that: day against night in the mid band. This was the study's primary comparison when it was first reported (see the changelog);
+- *flat facet*: the flux and temperature measures with both points on a level facet, at the same clock time, which removes the point's own 2-pixel slope and leaves the horizon's effect.
 
 For each band and measure, the figures show the median and interquartile range against separation, with the background median and IQR (`docs/figures/horizon_similarity_<band>.png`). s50 and s90 are the separations at which the median first covers 50% and 90% of the way from 0 to the background median, interpolated linearly in separation (from 0 at 0 km). With 30 anchors the medians are noisy (the curves are not monotonic), so a first crossing can be early.
 
-**Results.** s50 / s90, km (> 200: not reached by 200 km):
+**Results.** s50 / s90, km (> 200: not reached by 200 km). Flux and temperature at the same local time (primary); the same-clock-time rows (italic) are supplementary:
 
 | Measure | `south_near_pole`¹ | `south_polar` | `south_subpolar` | `mid` | `north_polar` |
 |---|---|---|---|---|---|
 | Horizon RMS | 4.2 / 11 | 3.5 / 25 | 3.1 / 18 | 4.2 / 132 | 1.2 / 10 |
 | Horizon 1 − r | 19 / 34 | 8.3 / > 200 | 9.0 / 79 | 3.2 / 38 | 4.0 / 17 |
-| Flux RMS / mean | 1.7 / 92 | 2.3 / 33 | 4.9 / 195 | > 200 / > 200 | 2.4 / 17 |
+| Flux RMS / mean | 1.4 / 23 | 1.5 / 24 | 1.7 / 7.4 | 8.6 / > 200 | 0.9 / 4.0 |
 | Sunlit fraction | 1.7 / 3.7 | 6.7 / 23 | 2.4 / 17 | 10 / > 200 | 0.9 / 4.5 |
-| Surface T RMS | 5.5 / 196 | 8.7 / > 200 | 69 / > 200 | > 200 / > 200 | 9.2 / > 200 |
-| Surface T max | 0.8 / 28 | 1.2 / 81 | 1.1 / 99 | > 200 / > 200 | 0.9 / 17 |
-| *Flux RMS / mean, same local time* | 1.4 / 23 | 1.5 / 24 | 1.7 / 7.4 | 8.6 / > 200 | 0.9 / 4.0 |
-| *Surface T RMS, same local time* | 1.3 / 8.7 | 1.8 / 24 | 2.2 / 29 | 6.4 / > 200 | 0.9 / 5.5 |
-| *Surface T max, same local time* | 0.8 / 30 | 1.2 / 86 | 0.9 / 17 | 1.1 / 9.8 | 0.7 / 5.2 |
+| Surface T RMS | 1.3 / 8.7 | 1.8 / 24 | 2.2 / 29 | 6.4 / > 200 | 0.9 / 5.5 |
+| Surface T max | 0.8 / 30 | 1.2 / 86 | 0.9 / 17 | 1.1 / 9.8 | 0.7 / 5.2 |
+| *Flux RMS / mean, same clock time* | 1.7 / 92 | 2.3 / 33 | 4.9 / 195 | > 200 / > 200 | 2.4 / 17 |
+| *Surface T RMS, same clock time* | 5.5 / 196 | 8.7 / > 200 | 69 / > 200 | > 200 / > 200 | 9.2 / > 200 |
+| *Surface T max, same clock time* | 0.8 / 28 | 1.2 / 81 | 1.1 / 99 | > 200 / > 200 | 0.9 / 17 |
 
 ¹ against the `south_polar` band's background.
 
-Medians at 1 km, 50 km and 200 km, and the background median:
+Medians at 1 km, 50 km and 200 km, and the background median (flux and temperature at the same local time unless labelled):
 
 | Measure | `south_near_pole` | `south_polar` | `south_subpolar` | `mid` | `north_polar` |
 |---|---|---|---|---|---|
 | Horizon RMS, deg | 1.9 / 5.7 / 5.6 / 5.6 | 1.2 / 4.4 / 5.6 / 5.6 | 1.8 / 6.0 / 6.7 / 5.8 | 1.6 / 4.0 / 5.3 / 5.2 | 2.3 / 5.9 / 5.7 / 5.0 |
-| Flux RMS / mean | 1.06 / 2.76 / 2.96 / 3.24 | 1.18 / 2.84 / 2.96 / 3.24 | 0.66 / 1.89 / 2.49 / 2.71 | 0.13 / 0.24 / 0.40 / 2.03 | 0.83 / 1.64 / 2.14 / 2.45 |
-| Surface T RMS, K | 25 / 70 / 83 / 90 | 19 / 58 / 61 / 90 | 17 / 52 / 73 / 107 | 8.7 / 22 / 27 / 159 | 30 / 56 / 74 / 107 |
-| *Flux RMS / mean, same local time* | 1.07 / 2.77 / 2.78 / 2.75 | 1.18 / 2.87 / 2.84 / 2.75 | 0.66 / 2.00 / 2.38 / 1.82 | 0.13 / 0.21 / 0.34 / 0.52 | 0.84 / 1.68 / 1.66 / 1.56 |
-| *Surface T RMS, same local time, K* | 26 / 66 / 71 / 60 | 19 / 59 / 64 / 60 | 17 / 57 / 70 / 53 | 8.7 / 18 / 26 / 30 | 30 / 53 / 48 / 52 |
-| *Flux RMS / mean, flat facet* | 0.60 / 2.34 / 2.76 / 2.97 | 0.27 / 1.84 / 2.37 / 2.97 | 0.18 / 0.81 / 1.60 / 2.63 | 0.010 / 0.065 / 0.23 / 2.06 | 0.34 / 0.84 / 1.43 / 2.54 |
-| *Surface T RMS, flat facet, K* | 14 / 41 / 61 / 81 | 6.9 / 39 / 53 / 81 | 7.7 / 31 / 52 / 100 | 2.6 / 9.7 / 22 / 160 | 17 / 37 / 51 / 109 |
+| Flux RMS / mean | 1.07 / 2.77 / 2.78 / 2.75 | 1.18 / 2.87 / 2.84 / 2.75 | 0.66 / 2.00 / 2.38 / 1.82 | 0.13 / 0.21 / 0.34 / 0.52 | 0.84 / 1.68 / 1.66 / 1.56 |
+| Surface T RMS, K | 25 / 66 / 71 / 60 | 19 / 59 / 64 / 60 | 17 / 57 / 70 / 53 | 8.7 / 18 / 26 / 30 | 30 / 53 / 48 / 52 |
+| *Flux RMS / mean, same clock time* | 1.06 / 2.76 / 2.96 / 3.24 | 1.18 / 2.84 / 2.96 / 3.24 | 0.66 / 1.89 / 2.49 / 2.71 | 0.13 / 0.24 / 0.40 / 2.03 | 0.83 / 1.64 / 2.14 / 2.45 |
+| *Surface T RMS, same clock time, K* | 25 / 70 / 83 / 90 | 19 / 58 / 61 / 90 | 17 / 52 / 73 / 107 | 8.7 / 22 / 27 / 159 | 30 / 56 / 74 / 107 |
+| *Flux RMS / mean, flat facet (same clock time)* | 0.60 / 2.34 / 2.76 / 2.97 | 0.27 / 1.84 / 2.37 / 2.97 | 0.18 / 0.81 / 1.60 / 2.63 | 0.010 / 0.065 / 0.23 / 2.06 | 0.34 / 0.84 / 1.43 / 2.54 |
+| *Surface T RMS, flat facet (same clock time), K* | 14 / 41 / 61 / 81 | 6.9 / 39 / 53 / 81 | 7.7 / 31 / 52 / 100 | 2.6 / 9.7 / 22 / 160 | 17 / 37 / 51 / 109 |
 
 **Reading the results.**
-- *Polar and high-latitude bands* (where 17 of the 23 sites are). Horizons decorrelate within tens of kilometres: the horizon RMS difference reaches 90% of background by 10–25 km, and is at background by 50 km in the sub-band (5.7° against 5.6°) and at 79% of it in `south_polar` (4.4° against 5.6°). Compared at the same local time, flux and temperature differences reach 90% of background by about 4–30 km, and at 50 km they are at or above it. The exception is the maximum temperature difference in 86–80°S (s90 81–86 km), the noisiest measure.
-- *Most of the difference near the poles comes at the smallest scales.* Even 1 km apart, points in the four high-latitude bands differ by a flux RMS of 0.7–1.2 times the mean flux and a temperature RMS of 17–30 K. Much of that is the point's own facet: on a flat facet those fall to 0.2–0.6 and 7–17 K. The engine's 2-pixel slope (20 m or 160 m baseline) varies from pixel to pixel, and with the Sun a few degrees up it decides whether the ground is lit. So nearly identical forcing at two separate points is rare in these bands even at short range.
-- *Mid band.* Horizons decorrelate more slowly (horizon RMS s90 132 km), and the forcing and temperature curves do not reach background by 200 km. That background mixes latitudes from 74°S to 74°N, so it measures latitude more than terrain; over 200 km, latitude barely changes. The absolute differences are small: at the same local time, a temperature RMS of 9 K at 1 km and 18 K at 50 km. The six Apollo sites are this band's; the six circles cover 0.13% of it, so the radius costs almost nothing there whatever it is.
-- *Same clock time against same local time.* For partners the two hardly differ (a partner is at most a few degrees of longitude from its anchor away from the poles). The backgrounds differ a lot (mid band: temperature RMS 159 K at the same clock time, 30 K at the same local time), because unrelated points compared at one clock time are at different local times. The same-local-time curves are the ones that correspond to how training windows are placed.
+- *Polar and high-latitude bands* (where 17 of the 23 sites are). Horizons decorrelate within tens of kilometres: the horizon RMS difference reaches 90% of background by 10–25 km, and is at background by 50 km in the sub-band (5.7° against 5.6°) and at 79% of it in `south_polar` (4.4° against 5.6°). Flux and temperature differences reach 90% of background by about 4–30 km, and at 50 km they are at or above it. The exception is the maximum temperature difference in 86–80°S (s90 81–86 km), the noisiest measure.
+- *Most of the difference near the poles comes at the smallest scales.* Even 1 km apart, points in the four high-latitude bands differ by a flux RMS of 0.7–1.2 times the mean flux and a temperature RMS of 17–30 K. Much of that is the point's own facet: on a flat facet (at the same clock time, which 1 km apart differs little from the same local time) those fall to 0.2–0.6 and 7–17 K. The engine's 2-pixel slope (20 m or 160 m baseline) varies from pixel to pixel, and with the Sun a few degrees up it decides whether the ground is lit. So nearly identical forcing at two separate points is rare in these bands even at short range.
+- *Mid band.* Horizons decorrelate more slowly (horizon RMS s90 132 km), and the forcing and temperature curves do not reach background by 200 km. That background mixes latitudes from 74°S to 74°N, so it measures latitude more than terrain; over 200 km, latitude barely changes. The absolute differences are small: a temperature RMS of 9 K at 1 km and 18 K at 50 km. The six Apollo sites are this band's; the six circles cover 0.13% of it, so the radius costs almost nothing there whatever it is.
+- *Same local time against same clock time.* For partners the two hardly differ (a partner is at most a few degrees of longitude from its anchor away from the poles). The backgrounds differ a lot (mid band: temperature RMS 30 K at the same local time, 159 K at the same clock time), because unrelated points compared at one clock time are at different local times. That is why the clock-time s50 / s90 are often larger, and in the mid band not reached: the clock-time background is higher, so the curves have further to go. The same-local-time curves are the ones that correspond to how training windows are placed, so they are primary. The flat-facet set is still at the same clock time, so its backgrounds sit with the clock-time ones.
 - *Limits.* 30 anchors per band, so the medians are noisy. One window per anchor, so seasonal effects at the poles are not sampled. A pair's points can use different near-field maps (10 m against 80 m) across the 10 m map's edge (103 of 329 `south_polar` partner pairs), adding a difference unrelated to distance. The 90–86°S background is borrowed. The study compares training-like points with each other, not with the held-out sites, whose 5 m terrain differs from the training terrain.
 
 The study does not choose the radius; it is evidence for that decision, after review.
