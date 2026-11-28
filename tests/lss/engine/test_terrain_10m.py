@@ -1,7 +1,8 @@
 # SI-assisted: generated with Claude (Anthropic) and reviewed by the project author. See README "AI usage".
-"""The 10 m polar map as an opt-in area near field (lss.registry.terrain.POLAR_10M, LAYERS_10M): which
-locations get it, the window it is read through, its fidelity label, and, on the real map (skipped when it
-is not downloaded), its header, heights and horizons without missing samples."""
+"""The 10 m polar map as an area near field in the default layers (lss.registry.terrain.POLAR_10M, LAYERS;
+LAYERS_80M is the earlier default without it): which locations get it, the window it is read through, its
+fidelity label, and, on the real map (skipped when it is not downloaded), its header, heights and horizons
+without missing samples."""
 
 import numpy as np
 import pytest
@@ -18,7 +19,8 @@ from lss.terrain import MOON_RADIUS_M, latlon_from_ps, ps_from_latlon
 HAVE_10M = datafile(reg.POLAR_10M.file_id).path.is_file()
 needs_10m = pytest.mark.skipif(not HAVE_10M, reason="10 m polar map not downloaded (fetch_data.py nearfield)")
 
-# Every curated site's stack under the default layers: (near-field file, [(resolution, from km, to km)]).
+# Every curated site's stack under LAYERS_80M, the earlier default: (near-field file, [(resolution, from km,
+# to km)]).
 TILE = [(5.0, 0.0, 5.0), (80.0, 5.0, 100.0), (240.0, 100.0, 400.0)]
 POLAR = [(80.0, 0.0, 100.0), (240.0, 100.0, 400.0)]
 GLOBAL = [(236.901, 0.0, 400.0)]
@@ -42,6 +44,10 @@ SITE_STACKS = {
     "artemis3-de-gerlache-rim-2": ("ldem_80s_80m", POLAR),
     "artemis3-slater-plain": ("ldem_80s_80m", POLAR),
 }
+# The six Artemis III regions whose point lies on no 5 m tile: the 10 m map to 5 km in the default layers.
+TEN = [(10.0, 0.0, 5.0), (80.0, 5.0, 100.0), (240.0, 100.0, 400.0)]
+OFF_TILE = [sid for sid, (near, _) in SITE_STACKS.items() if near == "ldem_80s_80m"]
+DEFAULT_STACKS = SITE_STACKS | {sid: ("ldem_83s_10m", TEN) for sid in OFF_TILE}
 
 
 def _summary(stack):
@@ -56,33 +62,62 @@ def _key(stack, height=1.0):
     return key_spec(loc.lat, loc.lon, height, HorizonParams(), stack)
 
 
-def test_default_layers_leave_the_10m_map_out_and_keep_every_site_stack():
-    """The default layers never include the 10 m map, so all 23 curated sites keep exactly their stacks (and
-    so their horizon cache keys)."""
-    assert reg.POLAR_10M not in reg.LAYERS and all(
-        not isinstance(s, reg.WindowedLayerSpec) for s in reg.LAYERS
-    )
+def test_layer_lists():
+    """The default includes the 10 m map after the site tiles; LAYERS_10M is the same list; LAYERS_80M is the
+    earlier default, element by element."""
+    assert reg.LAYERS_10M == reg.LAYERS
+    assert reg.LAYERS == (*reg.C1_LAYERS, *reg.SITE_TILES_C3, reg.POLAR_10M, reg.GLOBAL_128)
+    assert reg.LAYERS[:3] == reg.C1_LAYERS == (reg.SITE01_TILE, reg.POLAR_80M, reg.POLAR_240M)
+    earlier = (reg.SITE01_TILE, reg.POLAR_80M, reg.POLAR_240M, *reg.SITE_TILES_C3, reg.GLOBAL_128)
+    assert len(reg.LAYERS_80M) == len(earlier) == 11
+    for got, want in zip(reg.LAYERS_80M, earlier, strict=True):
+        assert got is want
+    assert [s.file_id for s in reg.LAYERS_80M] == [
+        "site01_dem",
+        "ldem_80s_80m",
+        "ldem_60s_240m",
+        *(f"site{n}_dem" for n in ("04", "07", "11", "06", "20", "23", "42")),
+        "ldem_128_img",
+    ]
+    assert not any(isinstance(s, reg.WindowedLayerSpec) for s in reg.LAYERS_80M)
+
+
+def test_every_site_stack_under_the_earlier_default():
+    """LAYERS_80M gives all 23 curated sites exactly the stacks they had before the 10 m map was in the
+    default (and so their horizon cache keys)."""
     sites = {s.id: s for s in load_sites()}
     assert set(sites) == set(SITE_STACKS)
     for sid, want in SITE_STACKS.items():
         loc = sites[sid].location
+        assert _summary(reg.resolve(loc.lat, loc.lon, layers=reg.LAYERS_80M)) == want, sid
+
+
+def test_every_site_stack_under_the_default():
+    sites = {s.id: s for s in load_sites()}
+    assert len(OFF_TILE) == 6
+    for sid, want in DEFAULT_STACKS.items():
+        loc = sites[sid].location
         assert _summary(reg.resolve(loc.lat, loc.lon)) == want, sid
 
 
-def test_10m_list_changes_only_the_sites_without_a_5m_tile():
-    """With LAYERS_10M, a site on a 5 m tile keeps its stack and cache key: the tile covers the first 5 km,
-    which is as far as the 10 m map is used. The six Artemis III regions off the tiles get the 10 m map
-    as near field to 5 km, then the 80 m and 240 m maps as before."""
+def test_default_changes_only_the_sites_without_a_5m_tile():
+    """A site on a 5 m tile keeps its stack and cache key: the tile covers the first 5 km, which is as far as
+    the 10 m map is used. A site on the global layer keeps it. The six Artemis III regions off the tiles get
+    the 10 m map as near field to 5 km, then the 80 m and 240 m maps as before, fidelity high."""
     for s in load_sites():
         lat, lon = s.location.lat, s.location.lon
-        a, b = reg.resolve(lat, lon), reg.resolve(lat, lon, layers=reg.LAYERS_10M)
-        if SITE_STACKS[s.id][0] != "ldem_80s_80m":
+        a, b = reg.resolve(lat, lon, layers=reg.LAYERS_80M), reg.resolve(lat, lon)
+        if s.id not in OFF_TILE:
             assert a == b and _key(a) == _key(b), s.id
+            assert a.fidelity() == b.fidelity(), s.id
             continue
-        assert _summary(b) == ("ldem_83s_10m", [(10.0, 0.0, 5.0), (80.0, 5.0, 100.0), (240.0, 100.0, 400.0)])
+        assert _summary(b) == ("ldem_83s_10m", TEN)
         assert b.layers[0].spec.centre == (lat, lon) and b.layers[0].spec.window_m == 5_000.0
         assert [sl.spec for sl in b.layers[1:]] == [sl.spec for sl in a.layers]
         assert _key(a) != _key(b)
+        fid = b.fidelity()
+        assert fid.tier == FidelityTier.high and a.fidelity().tier == FidelityTier.medium
+        assert fid.summary == "10 m polar map near field, 80 m polar map / 240 m polar map far field"
 
 
 def _on_axis(dist_from_edge_m, lon=90.0):
@@ -146,7 +181,7 @@ def test_fidelity_of_a_10m_near_field():
     assert fid.summary == "10 m polar map near field, 80 m polar map / 240 m polar map far field"
     assert fid.near_field_resolution_m == 10.0 and fid.far_field_resolution_m == 240.0
     # The 80 m map as near field stays medium, a 5 m tile high.
-    assert reg.resolve(-85.0, -110.0).fidelity().tier == FidelityTier.medium
+    assert reg.resolve(-85.0, -110.0, layers=reg.LAYERS_80M).fidelity().tier == FidelityTier.medium
     assert reg.resolve(-89.4527, -137.1487, layers=reg.LAYERS_10M).fidelity().tier == FidelityTier.high
 
 

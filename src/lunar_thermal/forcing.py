@@ -43,7 +43,8 @@ Conventions (the engine's, `lss.ephem.core`; tested in `tests/test_forcing.py`):
 
 Terrain: `TERRAIN_LAYERS`, the engine's layers with the 10 m south polar map
 as an area near field to 5 km where it holds the whole 5 km cap (the engine's
-`LAYERS_10M`); elsewhere the engine's default stack.
+`LAYERS_10M`, the same list as its default `LAYERS`). The engine's
+`LAYERS_80M`, its earlier default, gives the 80 m near field instead.
 
 Slope and aspect come from the engine (`lss.terrain.slope`, ``SLOPE_VERSION``
 2), on the near-field terrain layer that its resolver
@@ -125,21 +126,22 @@ DEFAULT_SAMPLES = round(SYNODIC_MONTH_S / 3600.0)
 
 #: Where the vendored engine came from (src/lss/VENDORED.md).
 ENGINE_SOURCE = (
-    "github.com/kaitlinmoore/nasa-lunar-site-scout@4f82aa9 (src/lss, unchanged)"
+    "github.com/kaitlinmoore/nasa-lunar-site-scout@1865e8f (src/lss, unchanged)"
 )
 
 #: The terrain layers this repo trains and evaluates on: the engine's
-#: `LAYERS_10M`, its default `LAYERS` plus the PGDA product 90 10 m south
-#: polar map (Barker et al. 2023) as an area near field. The resolver uses the
-#: 10 m map to 5 km wherever it holds every point within 5 km of the location
-#: (every point south of 84 S, about half of those at 83-82 S, fewer out to
-#: 80 S along the map's diagonals), after any 5 m site tile and before the 80 m
-#: map; everywhere else
-#: the stack is the default one. `compute_forcing` and the training-point
-#: sampler (`lunar_thermal.sample_sites`) both use it, so a point's recorded
-#: stack is the one its forcing used. Pass the engine's default
-#: `lss.registry.terrain.LAYERS` to `compute_forcing` for the 80 m near field
-#: instead (held-out comparisons do).
+#: `LAYERS_10M`, which since engine 1865e8f is the same object as its default
+#: `LAYERS`: the 5 m site tiles, the PGDA product 90 10 m south polar map
+#: (Barker et al. 2023) as an area near field, the 80 m and 240 m polar maps
+#: and the global map. The resolver uses the 10 m map to 5 km wherever it
+#: holds every point within 5 km of the location (every point south of 84 S,
+#: about half of those at 83-82 S, fewer out to 80 S along the map's
+#: diagonals), after any 5 m site tile and before the 80 m map; everywhere
+#: else the stack is the one without it. `compute_forcing` and the
+#: training-point sampler (`lunar_thermal.sample_sites`) both use it, so a
+#: point's recorded stack is the one its forcing used. Pass the engine's
+#: `lss.registry.terrain.LAYERS_80M` (its earlier default) to `compute_forcing`
+#: for the 80 m near field instead (held-out comparisons do).
 TERRAIN_LAYERS: tuple[LayerSpec, ...] = LAYERS_10M
 
 
@@ -617,7 +619,7 @@ def compute_forcing(
             defaults). Part of the horizon cache key.
         layers: Terrain layers the resolver may choose from (default:
             `TERRAIN_LAYERS`, the engine's layers with the 10 m south polar
-            near field; the engine's default `LAYERS` give the 80 m one).
+            near field; the engine's `LAYERS_80M` give the 80 m one).
             With a custom list the engine may refuse the point and raise
             `lss.horizon.HorizonUnavailable` with the reason.
         albedo_a, albedo_b, solar_constant: Table A1 values by default.

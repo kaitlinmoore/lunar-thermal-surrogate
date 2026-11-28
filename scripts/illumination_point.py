@@ -53,7 +53,7 @@ SYNODIC_MONTH_DAYS = 29.530589
 
 # Where the vendored engine came from, recorded in every output file for provenance.
 ENGINE_SOURCE = (
-    "github.com/kaitlinmoore/nasa-lunar-site-scout@4f82aa9 (src/lss, unchanged)"
+    "github.com/kaitlinmoore/nasa-lunar-site-scout@1865e8f (src/lss, unchanged)"
 )
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
