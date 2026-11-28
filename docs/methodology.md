@@ -430,6 +430,93 @@ Several held-out sites are almost the same place: PGDA Site20 and the Artemis II
 
 **Manifest schema** (`MANIFEST_SCHEMA`; CSV, one row per point): `point_id`, `lat_deg`, `lon_deg` (planetocentric, east longitude in [−180, 180)), `band`, `split`, `H_m`, `albedo_A0`, `window_starts_utc` (ISO 8601, `;`-separated), `nearest_site_id`, `nearest_site_distance_m`, `exclusion_radius_m`, `terrain_summary`, `terrain_layers` (JSON), `seed`, `sampler_version`, `analysis_only` (always false). `read_manifest` reads it back and checks the header.
 
+### Dataset generation
+
+Code: `src/lunar_thermal/build_dataset.py`; tests: `tests/test_build_dataset.py`; measurements: `scripts/dataset_scaling.py`, `scripts/instants_vs_averages.py`. The builder turns a manifest into training data. It computes no physics itself: every sample is one call to `compute_forcing` and one to `solve_periodic`, and the builder checks and stores what they return. Written with AI assistance (Claude Code).
+
+**Per sample** (one point, one window): the forcing at observer height 0.1 m with the point's A0, from the window start in the manifest, with `compute_forcing`'s defaults: `TERRAIN_LAYERS` (the 10 m south polar map as near field where it holds the point's 5 km cap), 709 hourly instants over one mean synodic month, and the engine's own slope and aspect. Then `solve_periodic` with the point's H on the ground-truth settings (`GROUND_TRUTH_GRID`, `GROUND_TRUTH_SPINUP`): 40 layers per skin depth, growth 20, the bottom at 25 deep skin depths, `max_cycles` 2000, the solver's 0.01 K tolerance. Stored: the flux, the surface temperature, and the temperature at 0.02, 0.05, 0.10, 0.20, 0.50, 1.00 and 1.30 m.
+
+**Column depth.** The column's bottom is set by the skin depth of the deep material (`make_grid`), evaluated at 50 H, where the density has reached its deep value, so it is the same for every H: 1.77 m with 93 nodes at 25 skin depths (the solver default, 10, gives 0.69 m, too shallow for 1.30 m; 20 gives 1.38 m). 25 puts the deepest output about 7 deep skin depths (0.47 m) above the bottom. The check (`column_depth_check`; `python -m lunar_thermal.build_dataset --check-column`) solves each case again with the column doubled (50 skin depths, 3.52 m). The doubled column spins up much more slowly, since its slow mode decays by more than 0.98 per cycle and the solver then doesn't extrapolate, so it runs with up to 40,000 cycles:
+
+| Forcing | H (m) | Cycles, set / doubled | 1.30 m mean T | Largest change at 1.30 m |
+|---|---|---|---|---|
+| flat equator, A0 0.12 | 0.02 | 682 / 2640 | 256.71 K | 0.0035 K |
+| flat equator, A0 0.12 | 0.12 | 780 / 2832 | 254.29 K | 0.0033 K |
+| no sunlight | 0.02 | 184 / 1257 | 31.07 K | 0.0027 K |
+| no sunlight | 0.12 | 254 / 1357 | 31.87 K | 0.0025 K |
+
+All are within the 0.05 K criterion, and within the spin-up tolerance itself. Below 1.30 m the periodic wave is already damped by about e⁻¹⁹, and the bottom condition (the geothermal flux) holds the same gradient whatever the depth, so the remaining difference is spin-up tolerance, not column depth. With 2000 cycles a doubled column doesn't converge (projected drift 0.06–0.09 K), so doubling the depth for the dataset itself would mean more cycles, not just more nodes.
+
+**Rejections.** A point is rejected whole, with all its windows, if any window gives one of these. Each rejection is a row in the rejection table, with its type, the first window that gave it, the number of windows that did, and the message, and the summary counts them by type and band:
+
+- `horizon_gap`: the horizon has ray samples no terrain covered (`HorizonGapWarning`, or a nonzero `horizon_missing_samples`);
+- `out_of_coverage`: the window is outside the SPICE kernels (`OutOfCoverage`);
+- `horizon_unavailable`: no terrain covers the point (`HorizonUnavailable`, with the engine's reason);
+- `forcing_value_error`: any other `ValueError` from `compute_forcing`, such as no facet within 0.0081° of the north pole;
+- `solver_error`: `solve_periodic` raised `RuntimeError` (a Newton step failed). This one was added here; the solver has not raised it on any forcing so far.
+
+An unconverged solve is not a rejection. It is stored with `converged = false`, its residual and its projected drift, and the training loader excludes it; the summary counts unconverged samples by band. The builder also refuses a manifest with any analysis-only row or any split other than train and dev, refuses a manifest without the config JSON that `write_manifest` writes beside it, and re-runs the writer's leakage checks (`check_rows`: each row's distance to every registry site recomputed against its exclusion radius, no 5 m site map) before computing anything.
+
+**Stages.** The horizon stage computes every point's horizon in one process, where the engine's ray-casting kernel uses every core, and writes it to the engine's cache. The series stage then runs the forcing and the solve for each sample in a pool of spawned processes, each on one thread (`NUMBA_NUM_THREADS`, `OMP_NUM_THREADS`, `OPENBLAS_NUM_THREADS` and `MKL_NUM_THREADS` set to 1 before the workers start). The forcing reads the cached horizon. Separating them matters because the two parallelize differently: the horizon kernel is already parallel inside one call, and the series stage is many independent single-threaded jobs. Run together, 24 workers would each try to start 24 kernel threads.
+
+**Storage.** Compressed `.npz` shards outside the repo, by default 250 points (1,000 samples at four windows) per shard. Each shard holds the time axis and depths once, the sample ids, H and the converged flag, and the flux, surface temperature and depth temperatures as float32, with a per-sample metadata table beside it (CSV, columns `SAMPLE_SCHEMA`) and a rejection table. When every shard is done, the tables are joined into `samples.csv` and `rejections.csv` with a `summary.json`. A `dataset_config.json` written once records everything that sets the output: manifest path and SHA-256, the sampler's config, the builder's settings, the regolith parameters other than H, the forcing settings, `ENGINE_SOURCE`, the git commit and whether the tree had uncommitted changes, and package versions. The format is in the module docstring (format version 1); it is the contract the training code reads.
+
+**Resuming and reproducibility.** A shard is finished once its `done.json` exists. That file lists the shard's points and the SHA-256 of its other three files, and is written last, so an interrupted shard has none and is computed again from its start. A finished shard is never recomputed, and rerunning a finished build changes no file. A run in a folder whose config differs in any key but the creation time (a different manifest, settings, commit or package version) is refused. Every file is written under a temporary name and renamed. The forcing and the solver are deterministic and the rows are in manifest order, so the same manifest and settings give identical arrays and tables apart from the timing columns, with any number of processes (tested with 1 and 2).
+
+**Scaling** (`scripts/dataset_scaling.py`, 2026-11-28; Intel Core Ultra 9 275HX, 24 cores: 8 performance and 16 efficiency, WSL2). A v1 manifest of 48 points × 4 windows (seed 20261128, all four bands, nearest site 50.9 km or more). Another session on the machine used about 1 core throughout. The script measured busy cores from `/proc/stat` before and during each run, and waited until under 1.5 were busy before each one.
+
+*Horizon stage* (48 new horizons, 18:31:44–18:35:58 UTC, 22.3 cores busy during; one process):
+
+| Near field | Horizons | Seconds per new horizon, mean (median, range) |
+|---|---|---|
+| 10 m polar map | 13 | 5.57 (5.37, 5.02–8.91; the 8.91 s is the first, which opens the 5 GB file) |
+| 80 m polar map | 11 | 5.33 (5.23, 5.00–5.73) |
+| 240 m polar map | 7 | 5.07 (4.68, 4.52–6.98) |
+| `LDEM_128` | 17 | 5.15 (5.10, 4.62–5.88) |
+
+*Series stage* (a fixed shuffle of the manifest, 8 samples per process with at least 24; each subset contains the smaller ones; ground-truth settings; no rejections, no unconverged solves):
+
+| Processes | Samples | UTC | Wall (s) | Samples/s | Steady-state samples/s | s per sample (forcing + solve) | Same 24 samples (s) | Solve ms per cycle | Peak memory per worker |
+|---|---|---|---|---|---|---|---|---|---|
+| 1 | 24 | 18:42:15–18:43:29 | 73.6 | 0.33 | 0.33 | 3.05 (0.047 + 3.01) | 3.05 | 6.4 | 231 MB |
+| 4 | 32 | 18:43:34–18:44:07 | 33.4 | 0.96 | 1.02 | 3.92 (0.063 + 3.86) | 3.69 | 7.5 | 230 MB |
+| 8 | 64 | 18:44:12–18:44:56 | 43.8 | 1.46 | 1.58 | 5.07 (0.080 + 4.99) | 4.43 | 8.9 | 230 MB |
+| 12 | 96 | 18:45:01–18:45:48 | 46.8 | 2.05 | 2.22 | 5.40 (0.086 + 5.31) | 4.87 | 9.9 | 230 MB |
+| 24 | 192 | 18:45:53–18:47:00 | 67.6 | 2.84 | 3.03 | 7.93 (0.130 + 7.80) | 7.17 | 14.4 | 228 MB |
+
+"Steady state" is P divided by the mean seconds per sample: the rate a long run approaches, without start-up and the last stragglers. Throughput still rises at 24 processes, but each sample takes 2.4 times as long as alone (same 24 samples), because 16 of the cores are efficiency cores and the workers share caches and memory bandwidth. 24 processes is the best measured. The solve is 98% of a sample, and the forcing (cached horizon) 1.5%.
+
+*Solve time against band and H* (the 192 samples at 24 processes): mean 10.4 s and median 688 cycles in the mid-latitude band, 8.2 s and 592 in 74–80°S, 7.0 s and 608 north of 74°N, 6.4 s and 538 south of 80°S. Cold columns converge in fewer cycles, and samples that are dark all window in as few as 20. Cycles don't depend on H (correlation −0.10), and nor does the column. Seconds per cycle depend mainly on contention.
+
+*Full run* (6,000 points × 4 windows): about 11 device-hours. Horizons: 8.8 device-hours (8.0–11.2 from the per-layer ranges), from the per-layer means and the near-field mix of the seed-0 v1 manifest (1,511 on the 10 m map, 1,580 on 80 m, 649 on 240 m, 2,260 on `LDEM_128`). Series: 2.2 device-hours at 24 processes (5–95% bootstrap over the 192 samples: 2.10–2.29; 2.35 at the end-to-end rate). The horizon stage is four fifths of the cost, not the solver. The spread covers neither the v2 band table nor contention from other jobs.
+
+**Instants against step averages** (`scripts/instants_vs_averages.py`, 2026-11-28). 25 points from one draw at least 50 km from every site (seed 20261129; nearest 50.9 km): 6 at 90–86°S and 14 at 86–80°S (12 lit in their window), all on the 10 m or 80 m near field, and 5 at 5°S–5°N. One window each. Three hourly forcings come from the same horizon: the 709 instants (the builder's default), and the 10-min and 60 s box averages. A box average samples the flux 6 or 60 times per step and takes the trapezoid mean over the step centred on each instant, so it keeps the instant's time stamp and the window's energy. Each was solved at the ground-truth settings with the point's H. As a reference, the 60 s flux was also solved at its own 60 s step and read at the hourly instants. The reference shows what an hourly forcing loses, so each hourly option is compared with it, as well as instants with the 60 s average. Values are the median over points / the largest over points, K:
+
+| Points | Comparison | RMS | 95th pct of \|ΔT\| | max \|ΔT\| | Δ night min | Δ day max |
+|---|---|---|---|---|---|---|
+| 90–86°S (6) | instants − reference | 0.10 / 0.32 | 0.007 / 0.31 | 2.1 / 6.8 | 0.003 / 0.015 | 0.0003 / 0.009 |
+| | 10-min avg − reference | 0.13 / 0.58 | 0.016 / 0.64 | 2.9 / 12.6 | 0.016 / 0.022 | 0.0005 / 0.17 |
+| | 60 s avg − reference | 0.13 / 0.57 | 0.015 / 0.61 | 2.9 / 12.4 | 0.014 / 0.022 | 0.0005 / 0.17 |
+| | instants − 60 s avg | 0.06 / 0.27 | 0.010 / 0.30 | 1.0 / 5.6 | 0.009 / 0.015 | 0.0003 / 0.18 |
+| 86–80°S (14) | instants − reference | 0.08 / 0.16 | 0.004 / 0.019 | 1.8 / 4.0 | 0.001 / 0.003 | 0.0001 / 0.09 |
+| | 10-min avg − reference | 0.09 / 0.28 | 0.007 / 0.019 | 1.8 / 6.6 | 0.002 / 0.018 | 0.0003 / 0.12 |
+| | 60 s avg − reference | 0.08 / 0.28 | 0.006 / 0.019 | 1.5 / 6.5 | 0.002 / 0.018 | 0.0003 / 0.12 |
+| | instants − 60 s avg | 0.06 / 0.15 | 0.005 / 0.013 | 1.2 / 3.0 | 0.001 / 0.017 | 0.0002 / 0.03 |
+| 5°S–5°N (5) | instants − reference | 0.29 / 0.54 | 0.006 / 0.009 | 7.3 / 14.1 | 0.001 / 0.003 | 0.0000 / 0.0001 |
+| | 10-min avg − reference | 0.25 / 0.39 | 0.010 / 0.012 | 5.9 / 10.3 | 0.026 / 0.029 | 0.0004 / 0.0004 |
+| | 60 s avg − reference | 0.21 / 0.39 | 0.009 / 0.012 | 4.8 / 10.2 | 0.006 / 0.028 | 0.0004 / 0.0004 |
+| | instants − 60 s avg | 0.07 / 0.36 | 0.006 / 0.008 | 1.7 / 9.3 | 0.005 / 0.025 | 0.0003 / 0.0004 |
+
+Mean flux over the window: instants and the 60 s average differ by at most 0.014 W m⁻² (6×10⁻⁴ relative). Cost of the forcing per sample (cached horizon, one process, 18:50:39–18:51:31 UTC, after waiting for the machine to be quiet): 0.045 s for instants, 0.196 s for 10-min averages (+0.15 s), 1.84 s for 60 s averages (+1.79 s, about 59% of a whole sample alone).
+
+What this shows. Hourly forcing misses up to several kelvin at single samples where the light switches on or off: sunrise, sunset, and shadow edges at the poles. That holds whichever way the hour is formed. At the worst equatorial point the 14 K error is at a sunrise in the window's first hour. Box-averaging the flux doesn't fix it. At polar points it is slightly worse than instants. Under the solver's linear interpolation between samples, an average spreads a sharp sunrise over two steps instead of one. Everywhere else the three agree to hundredths of a kelvin: 95th percentiles are 0.02 K or less outside 90–86°S. Night minimum and day maximum move by at most 0.03 K and 0.18 K. These errors at light transitions are far larger than the ground-truth grid's (about 0.05 K). Reducing them would take a finer step through the transitions, both in the forcing and in the solver, which was not measured here. The builder keeps hourly instants; the choice is for review R1.
+
+**Limits.**
+
+- Each sample is one mean synodic month treated as periodic, at hourly instants (see "Forcing"); at light transitions the hourly temperatures can be off by several kelvin against a 60 s solve (above).
+- Slopes come from the near-field layer, so the facet scale changes within the south polar band: a 20 m baseline on the 10 m map south of about 82–84°S, and 160 m on the 80 m map beyond it. The test run reports slope and flux distributions split by near-field layer, so this boundary can be seen.
+- The full-run estimate is for this machine, the v1 band table, and no other job running.
+
 ## Surrogate (FNO v1)
 
 ## Physics-informed surrogate (v2, exploratory)
