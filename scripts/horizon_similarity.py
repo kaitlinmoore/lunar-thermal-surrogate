@@ -4,6 +4,7 @@
     uv run python scripts/horizon_similarity.py horizons   # compute (or load) every horizon
     uv run python scripts/horizon_similarity.py forcing [--workers N]   # forcing and solves
     uv run python scripts/horizon_similarity.py analyse    # pair table, summary, figures
+    uv run python scripts/horizon_similarity.py summarise  # summary, figures from pairs.csv
     uv run python scripts/horizon_similarity.py area       # area left near the south pole
     uv run python scripts/horizon_similarity.py all [--workers N]
 
@@ -24,7 +25,8 @@ Per point:
   window: per band one instant is drawn from the seed, and each anchor's
   window starts at the first local midnight at the anchor at or after it. An
   anchor's partners use the anchor's window, so both points of a pair see the
-  same Sun at the same times; a background pair (A, B) uses A's window for both;
+  same Sun at the same clock times; a background pair (A, B) uses A's window
+  for both;
 - surface temperature from `solve_periodic` at the solver's default grid, with
   H = 0.068 m.
 
@@ -38,9 +40,21 @@ Per pair, three measures of dissimilarity (0 for identical points):
 - temperature: the RMS and the maximum absolute difference of surface
   temperature over the window, K.
 
-Supplementary diagnostic, not one of the study's measures: the four forcing
-and temperature measures again with both points on a flat facet (slope 0),
-which isolates the horizon's effect from the point's own facet's.
+The forcing and temperature measures compare the two points at the same local
+time: the second point's series is re-started at its own local midnight
+(rolled by the hour-angle difference, treating the window as periodic, as the
+solver does). Training windows start at each point's own local midnight, so
+this is the comparison that matches the training data. Sunlit fraction is the
+same either way (a roll doesn't change it).
+
+Two supplementary sets, labelled, not among the study's measures:
+
+- same clock time (suffix ``_clock``): the flux and temperature measures with
+  both series as computed, over the same clock times. Two points at different
+  longitudes are then at different local times;
+- flat facet (suffix ``_flat``): the four forcing and temperature measures
+  with both points on a flat facet (slope 0), at the same clock time, which
+  isolates the horizon's effect from the point's own facet's.
 
 For each band and measure, the median and interquartile range against
 separation, the background level, and the separations at which the median
@@ -51,6 +65,11 @@ Outputs: the per-point and per-pair tables (CSV), the forcing arrays (npz) and
 a summary (JSON) in ``$HOME/data/lunar-thermal-surrogate/derived/horizon_similarity/``
 (outside the repo), and one figure per band in
 ``docs/figures/horizon_similarity_<band>.png``.
+
+`summarise` rebuilds the summary and figures from the stored pair table alone
+(no horizons, forcing or solves). A pair table from before same local time
+became primary (with ``_lt`` columns) is rewritten in the current layout
+first: its values are copied, not recomputed.
 
 `area` prints the area left outside the exclusion circles in each 2 deg strip
 from 90 to 80 S at several radii (`excluded_area`), and the points each strip
@@ -125,21 +144,36 @@ MEASURES = (
     ("temp_max_K", "Surface T max difference", "K"),
 )
 
+#: The comparison the primary forcing and temperature measures use.
+PRIMARY_COMPARISON = (
+    "same local time: the second point's series re-started at its own local "
+    "midnight (rolled by the hour-angle difference), as its training windows are"
+)
+
+#: Supplementary: the forcing and temperature measures at the same clock time
+#: (both series as computed), where two points at different longitudes are at
+#: different local times. Sunlit fraction does not change under a roll, so it
+#: is left out.
+MEASURES_CLOCK = tuple(
+    (f"{key}_clock", f"{label}, same clock time", unit)
+    for key, label, unit in MEASURES[2:]
+    if key != "sunlit_diff"
+)
+
 #: Supplementary: the forcing and temperature measures with both points on a
-#: flat facet (slope 0), which isolates the horizon's effect from the facet's.
+#: flat facet (slope 0), at the same clock time, which isolates the horizon's
+#: effect from the facet's.
 MEASURES_FLAT = tuple(
     (f"{key}_flat", f"{label}, flat facet", unit) for key, label, unit in MEASURES[2:]
 )
 
-#: Supplementary: the forcing and temperature measures with the second point's
-#: series re-started at its own local midnight (rolled by the hour-angle
-#: difference), as its training windows would be, instead of at the same clock
-#: time. Sunlit fraction does not change under a roll, so it is left out.
-MEASURES_LT = tuple(
-    (f"{key}_lt", f"{label}, same local time", unit)
-    for key, label, unit in MEASURES[2:]
-    if key != "sunlit_diff"
-)
+ALL_MEASURES = MEASURES + MEASURES_CLOCK + MEASURES_FLAT
+
+#: Supplementary sets as described in the summary.
+SUPPLEMENTARY = {
+    "_clock": "same clock time: both series as computed, over the same clock times",
+    "_flat": "flat facet (slope 0) for both points, at the same clock time",
+}
 
 
 # --------------------------------------------------------------------------- points
@@ -469,19 +503,20 @@ def _rolled(r: dict, shift: int) -> dict:
 def pair_measures(
     h1, h2, r1: dict, r2: dict, r1_flat: dict, r2_flat: dict, shift: int = 0
 ) -> dict:
-    """The six dissimilarities of one pair (see the module docstring), plus
-    two supplementary sets: the forcing and temperature ones with both points
-    on a flat facet (suffix ``_flat``), and with point 2's series re-started
-    at its own local midnight, `shift` samples on (suffix ``_lt``)."""
+    """The six dissimilarities of one pair (see the module docstring), the
+    forcing and temperature ones at the same local time (point 2's series
+    re-started at its own local midnight, `shift` samples on), plus two
+    supplementary sets: the same at the same clock time (suffix ``_clock``),
+    and with both points on a flat facet at the same clock time (``_flat``)."""
     e1, e2 = h1.elevation_deg, h2.elevation_deg
     corr = float(np.corrcoef(e1, e2)[0, 1])
     return {
         "horizon_rms_deg": float(np.sqrt(np.mean((e1 - e2) ** 2))),
         "horizon_corr": corr,
         "horizon_1_minus_r": 1.0 - corr,
-        **_forcing_measures(r1, r2),
+        **_forcing_measures(r1, _rolled(r2, shift)),
         **_forcing_measures(r1_flat, r2_flat, "_flat"),
-        **_forcing_measures(r1, _rolled(r2, shift), "_lt"),
+        **_forcing_measures(r1, r2, "_clock"),
     }
 
 
@@ -536,17 +571,100 @@ def cmd_analyse(out: Path) -> dict:
             dropped.append(("background", a_id, b_id))
             continue
         pairs.append(_pair_row("background", a, b, d, start, horizons, ra, rb, flat))
-    failed = json.loads((out / "forcing_log.json").read_text()).get("failed", {})
+    write_pairs(out, pairs)
+    return summarise(out, pairs, dropped)
 
-    pair_path = out / "pairs.csv"
-    with pair_path.open("w", newline="", encoding="utf-8") as f:
-        w = csv.DictWriter(f, fieldnames=list(pairs[0]), lineterminator="\n")
+
+# --------------------------------------------------------------------------- pair table
+
+#: Columns of the pair table that are not floats.
+_PAIR_STR = ("kind", "band", "anchor_id", "other_id", "window_start_utc",
+             "a_near_field", "b_near_field")  # fmt: skip
+_PAIR_INT = ("a_missing", "b_missing")
+_PAIR_BOOL = ("a_converged", "b_converged")
+
+#: The forcing and temperature columns that changed name when same local time
+#: became the primary comparison: in the earlier layout the unsuffixed ones
+#: were at the same clock time and ``_lt`` at the same local time.
+_LEGACY_TIMED = ("flux_nrms", "sunlit_diff", "temp_rms_K", "temp_max_K")
+
+
+def write_pairs(out: Path, rows: list[dict]) -> Path:
+    path = out / "pairs.csv"
+    with path.open("w", newline="", encoding="utf-8") as f:
+        w = csv.DictWriter(f, fieldnames=list(rows[0]), lineterminator="\n")
         w.writeheader()
-        w.writerows(pairs)
+        w.writerows(rows)
+    return path
 
+
+def _from_legacy(row: dict) -> dict:
+    """A pair-table row in the earlier layout (clock time unsuffixed, local time
+    ``_lt``) in the current one (local time unsuffixed, clock time ``_clock``),
+    in `pair_measures`' column order. Values are moved, not recomputed."""
+    new = {}
+    for k, v in row.items():
+        if k.endswith("_lt") or k in _LEGACY_TIMED:
+            continue
+        if k == "flux_nrms_flat":  # the primary set goes before the flat one
+            for m in _LEGACY_TIMED:
+                new[m] = row[f"{m}_lt"]
+        new[k] = v
+    for m in _LEGACY_TIMED:
+        new[f"{m}_clock"] = row[m]
+    return new
+
+
+def read_pairs(out: Path) -> list[dict]:
+    """The stored pair table, typed. A table in the earlier layout is
+    rewritten in the current one first (values copied as stored)."""
+    path = out / "pairs.csv"
+    with path.open(newline="", encoding="utf-8") as f:
+        rows = list(csv.DictReader(f))
+    if "flux_nrms_lt" in rows[0]:
+        rows = [_from_legacy(r) for r in rows]
+        write_pairs(out, rows)
+        print(f"rewrote {path} with same local time primary (values unchanged)")
+    for r in rows:
+        for k, v in r.items():
+            if k in _PAIR_INT:
+                r[k] = int(v)
+            elif k in _PAIR_BOOL:
+                if v not in ("True", "False"):
+                    raise ValueError(f"{k} = {v!r} in {path}")
+                r[k] = v == "True"
+            elif k not in _PAIR_STR:
+                r[k] = float(v)
+    return rows
+
+
+def cmd_summarise(out: Path) -> dict:
+    """Summary and figures from the stored pair table, nothing recomputed.
+    Pairs missing from it, against the pairs the study draws, are the dropped
+    ones (their reasons from the forcing log)."""
+    pairs = read_pairs(out)
+    rows = load_points(out)
+    have = {(p["kind"], p["anchor_id"], p["other_id"]) for p in pairs}
+    expected = [
+        ("partner", r["anchor_id"], r["point_id"])
+        for r in rows
+        if r["role"] == "partner"
+    ] + [("background", a, b) for a, b, _ in background_pairs(rows)]
+    dropped = [e for e in expected if e not in have]
+    if len(expected) - len(dropped) != len(pairs):
+        raise RuntimeError("the pair table holds pairs the study does not draw")
+    return summarise(out, pairs, dropped)
+
+
+def summarise(out: Path, pairs: list[dict], dropped: list[tuple]) -> dict:
+    """Per band and measure: median and IQR against separation, background,
+    s50 / s90. Writes summary.json, prints the table and draws the figures."""
+    failed = json.loads((out / "forcing_log.json").read_text()).get("failed", {})
     summary = {
+        "primary_comparison": PRIMARY_COMPARISON,
+        "supplementary": SUPPLEMENTARY,
         "bands": {},
-        "pairs_csv": str(pair_path),
+        "pairs_csv": str(out / "pairs.csv"),
         "pairs_dropped": [
             {"kind": k, "a": x, "b": y, "reason": failed.get(x) or failed.get(y)}
             for k, x, y in dropped
@@ -577,7 +695,7 @@ def cmd_analyse(out: Path) -> dict:
             ),
             "measures": {},
         }
-        for key, _, _ in MEASURES + MEASURES_FLAT + MEASURES_LT:
+        for key, _, _ in ALL_MEASURES:
             curve = []
             for sep in DEFAULT_SEPARATIONS_M:
                 v = np.array([p[key] for p in part if p["separation_m"] == sep])
@@ -608,7 +726,7 @@ def cmd_analyse(out: Path) -> dict:
     for name, bsum in summary["bands"].items():
         ref = name if bsum["n_background_pairs"] else "south_polar"
         bsum["background_from"] = ref
-        for key, _, _ in MEASURES + MEASURES_FLAT + MEASURES_LT:
+        for key, _, _ in ALL_MEASURES:
             m = bsum["measures"][key]
             bg = summary["bands"].get(ref, {}).get("measures", {}).get(key, {})
             bgm = bg.get("background", {}).get("median")
@@ -674,11 +792,11 @@ def _print_summary(summary: dict) -> None:
             f"missing-sample pairs {b['pairs_with_missing_horizon_samples']}, "
             f"unconverged pairs {b['pairs_unconverged']}"
         )
-        for key, label, unit in MEASURES + MEASURES_FLAT + MEASURES_LT:
+        for key, label, unit in ALL_MEASURES:
             m = b["measures"][key]
             meds = " ".join(f"{c['median']:.3g}" for c in m["curve"])
             print(
-                f"  {label:34s} s50 {_fmt_km(m['s50_km']):>6} km  s90 {_fmt_km(m['s90_km']):>6} km"
+                f"  {label:50s} s50 {_fmt_km(m['s50_km']):>6} km  s90 {_fmt_km(m['s90_km']):>6} km"
                 f"  bg {m['background_median_used'] or math.nan:.3g} {unit}  medians: {meds}"
             )
 
@@ -694,7 +812,7 @@ def plot_figures(summary: dict) -> list[Path]:
 
     # The dataviz reference palette: series slot 1 for the one measured
     # series, a neutral grey for the background reference, text inks.
-    series, flat_colour, lt_colour = "#257de0", "#f47230", "#00b894"
+    series, flat_colour, clock_colour = "#257de0", "#f47230", "#00b894"
     bg_colour = "#8a8f98"
     ink, ink2, grid = "#191919", "#666666", "#e6e6e6"
     paths = []
@@ -708,10 +826,10 @@ def plot_figures(summary: dict) -> list[Path]:
             med = [c["median"] for c in m["curve"]]
             ax.plot(
                 x, med, color=series, marker="o", ms=5, lw=2,
-                label="own facet, same clock time (primary)",
+                label="own facet, same local time (primary)",
             )  # fmt: skip
             variants = (
-                ("_lt", lt_colour, "^", "own facet, same local time"),
+                ("_clock", clock_colour, "^", "own facet, same clock time"),
                 ("_flat", flat_colour, "s", "flat facet, same clock time"),
             )
             for suffix, colour, marker, vlabel in variants:
@@ -867,7 +985,16 @@ def _strip_area(lo: float, hi: float) -> float:
 def main(argv: list[str] | None = None) -> None:
     p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     p.add_argument(
-        "command", choices=("points", "horizons", "forcing", "analyse", "area", "all")
+        "command",
+        choices=(
+            "points",
+            "horizons",
+            "forcing",
+            "analyse",
+            "summarise",
+            "area",
+            "all",
+        ),
     )
     p.add_argument(
         "--out", type=Path, default=DEFAULT_OUT, help="output folder (outside the repo)"
@@ -888,6 +1015,8 @@ def main(argv: list[str] | None = None) -> None:
         cmd_forcing(out, a.workers)
     if a.command in ("analyse", "all"):
         cmd_analyse(out)
+    if a.command == "summarise":
+        cmd_summarise(out)
     if a.command in ("area", "all"):
         cmd_area(out)
 
