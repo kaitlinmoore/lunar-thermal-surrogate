@@ -5,9 +5,9 @@
 | | |
 |---|---|
 | Source repo | https://github.com/kaitlinmoore/nasa-lunar-site-scout |
-| Source commit | `4f82aa9` (`4f82aa90bb3bcbecfef118c60ffe6fb57dc7355f`) |
-| Copied | 2026-11-28, from the git blobs at that commit (`git cat-file blob 4f82aa9:<path>`), so the bytes match the commit exactly |
-| License | Apache-2.0, kept: `LICENSE` in this folder is Penumbra Luna's `LICENSE` at `4f82aa9`, unchanged (identical since the first copy) |
+| Source commit | `1865e8f` (`1865e8fd38e24508fcbfc840574012f1667c5bf5`) |
+| Copied | 2026-11-28, from the git blobs at that commit (`git cat-file blob 1865e8f:<path>`), so the bytes match the commit exactly |
+| License | Apache-2.0, kept: `LICENSE` in this folder is Penumbra Luna's `LICENSE` at `1865e8f`, unchanged (identical since the first copy) |
 
 ## Copy history
 
@@ -17,6 +17,12 @@
 | 2026-11-23 | `9d0c648` | re-copied `registry/terrain.py`, `horizon/core.py` and `horizon/cache.py`; every other file is identical at both commits (checked file by file against the blobs) |
 | 2026-11-25 | `1e45c30` | re-copied 18 files. Code changed in four: `terrain/slope.py`, `terrain/global_layer.py`, `series/core.py`, `series/__init__.py`. The other 14 changed in wording only: comments, docstrings, pydantic `Field` descriptions (`contract/models.py`) and `DataFile` notes (`datafiles.py`); checked by comparing each file's syntax tree with docstrings removed (and those two kinds of string masked), and the two YAML files parsed. `__init__.py`, `config.py`, `ephem/__init__.py`, `horizon/__init__.py`, `registry/__init__.py`, `registry/rois.py`, `terrain/__init__.py` and `LICENSE` are identical at both commits |
 | 2026-11-28 | `4f82aa9` | re-copied 6 files, all with code changes (syntax trees compared with docstrings removed): `datafiles.py`, `registry/terrain.py`, `terrain/__init__.py`, `terrain/core.py`, `terrain/global_layer.py`, `terrain/slope.py`. The other 20 files and `LICENSE` are identical at both commits. No new import outside the copied set (besides `rasterio`, already used by `terrain/core.py`) |
+| 2026-11-28 | `1865e8f` | re-copied 2 files, both with code changes (syntax trees compared with docstrings removed): `registry/terrain.py` (the default `LAYERS` include the 10 m polar map; `LAYERS_10M` is the same list; new `LAYERS_80M`, the earlier default) and `config.py` (the default data folder, which this repo never uses: `LSS_DATA_DIR` is always set). The other 24 files and `LICENSE` are identical at both commits. No new import |
+
+Upstream commits from `4f82aa9` to `1865e8f` that touch the copied files or tests (`a35e218` changes only `.gitignore`; `bc985fa` only the web API, which is not copied; `1865e8f` only Penumbra Luna's README and methodology):
+
+- `2a5d33e`: the default data folder in `config.py` (`DEFAULT_DATA_DIR`) moves to `C:\dev\data\nasa-lunar-site-scout`, with `tests/contract/test_config.py`. Used only when `LSS_DATA_DIR` is unset, which it never is here.
+- `6fc9429`: the 10 m polar map in the default layers. `LAYERS` lists `POLAR_10M` after the site tiles and before the global layer, so a location on the 10 m map with no 5 m tile under it gets the 10 m near field to 5 km (fidelity "high") instead of the 80 m map. `LAYERS_10M` is now the same object as `LAYERS`. `LAYERS_80M` is the earlier default (the 80 m polar map as near field off the site tiles), kept for comparisons. The defaults of `resolve`, `cached_horizon`, `horizon_at`, `compute_series`, `compute_visibility` and `SeriesResult.layers` name `LAYERS`, so they follow it. Every location keeps the stack and horizon cache key it had under `LAYERS_10M`. Among the 23 curated sites only the six Artemis III regions off the 5 m tiles change under the default. Tests: `test_terrain.py` and `test_terrain_10m.py`. Penumbra Luna methodology §1.2, §1.4.3, §3.1, §3.2, §6.5.
 
 Upstream commits from `1e45c30` to `4f82aa9` (all three touch the copied files or tests):
 
@@ -77,7 +83,7 @@ No module in the copied set imports any left-out module (checked with grep over 
 
 ## Engine tests and the fetch script
 
-Also copied unchanged from Penumbra Luna, outside this folder. Every copied file is identical to Penumbra Luna at `4f82aa9`. At that copy, `scripts/fetch_data.py` (the `nearfield` group and the pinned SHA-256 check), `test_aspect.py` (the frame position) and `test_global_layer.py` (rays across a pole) were re-copied, and `test_terrain_10m.py` is new. At the `1e45c30` copy, `test_ephem.py`, `test_global_layer.py`, `test_horizon.py`, `test_sites_apollo.py`, `test_sites_artemis.py`, `test_slope.py`, `test_slope_lonlat.py` and `test_terrain.py` were re-copied, most for wording only; `test_slope_lonlat.py` gained the matched-baseline tests, and `test_aspect.py` is new:
+Also copied unchanged from Penumbra Luna, outside this folder. Every copied file is identical to Penumbra Luna at `1865e8f`. At that copy, `tests/contract/test_config.py` (the data-folder default, with `config.py`), `test_terrain.py` and `test_terrain_10m.py` (the 10 m map in the default layers) were re-copied. At the `4f82aa9` copy, `scripts/fetch_data.py` (the `nearfield` group and the pinned SHA-256 check), `test_aspect.py` (the frame position) and `test_global_layer.py` (rays across a pole) were re-copied, and `test_terrain_10m.py` is new. At the `1e45c30` copy, `test_ephem.py`, `test_global_layer.py`, `test_horizon.py`, `test_sites_apollo.py`, `test_sites_artemis.py`, `test_slope.py`, `test_slope_lonlat.py` and `test_terrain.py` were re-copied, most for wording only; `test_slope_lonlat.py` gained the matched-baseline tests, and `test_aspect.py` is new:
 
 - `scripts/fetch_data.py`: downloads the engine's data into `LSS_DATA_DIR` from the catalog in `lss/datafiles.py`, so this repo can rebuild its data on its own. `--verify` re-hashes local files against `LSS_DATA_DIR/MANIFEST.json`.
 - Engine tests, Penumbra Luna `tests/engine/` → `tests/lss/engine/` and `tests/contract/` → `tests/lss/contract/`:
@@ -110,7 +116,7 @@ SHA-256 of every copied file (paths relative to `src/lss/`). `tests/test_vendore
 ```text
 c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4  LICENSE
 0350ccf6bcbfb7811b3ddef6f4ef5867535e83d236829068338eaf38ad2bde65  __init__.py
-f765c47bcce521927b6e56e93a0cf1002ad8de7b34501d854bf7f8156934feaa  config.py
+a529b74c719120970d7f6ac774e7bda20fe7fdb3e6c2c71ccefc491b45d7c188  config.py
 73be7685e75298733987fe46ddb29926af9874a9990fa3d1525bba3779c088c5  contract/__init__.py
 a220b7667a84296d54669f511cdec97915328c0acaaceca4c477e6326a2739cc  contract/models.py
 ec9f238776464b40384b295bff7c4c0da258b7c1f3a172dcfeb90e1ded94952a  datafiles.py
@@ -125,7 +131,7 @@ ea64bb1742ac8c94a9c0e2f1ca259d96e9b99d7e990eaf3b9a52fc8879d5d10b  horizon/core.p
 abf4aad6197c3e76042047c3ad261da3d827f309a5a7cf126ea534039915b839  registry/rois.py
 19baeb94bddba8f909c6b480499054ce11d622a7d4b52871af7ea796019adea2  registry/sites.py
 900fee9a0d1f92e9d7c68563e68e3d6a37048d3c639aae02ff0c575ecbc013a6  registry/sites.yaml
-f5fb9a2030fc62922896a581ad367de4a405acf0b0a1655760a29cc11a7f750e  registry/terrain.py
+4833d5eb4f63811a33ae7e4442acd1b66b324e58755baece1f2b7fc11f828529  registry/terrain.py
 f2afa7c67839dd7a95264e096e64a1c1c1d7adf2f70e313c4f2b80b9bd5ff196  series/__init__.py
 85d0bd016738666898d5f9bd96c1a850584abd0fc3c77d9803de7fa7d8f5458a  series/core.py
 d22357572ffd1b7dfa0cfbdd22e0547e23c9f7a64b2c14743cfc29c9c11cbaa8  series/disc.py

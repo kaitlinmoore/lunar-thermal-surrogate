@@ -20,8 +20,8 @@ used out to the distance their last layer does hold in every direction (`full_re
 layer from there to the maximum range. Without a global layer such a location is refused (`reason`).
 
 Area maps too large to load whole (the 10 m polar map) are read by window around each location
-(`WindowedLayerSpec`) and used only where they hold every point out to their `use_to_m`. They are opt-in: the
-10 m map is in `LAYERS_10M`, not in the default `LAYERS`.
+(`WindowedLayerSpec`) and used only where they hold every point out to their `use_to_m`. The default `LAYERS`
+include the 10 m map; `LAYERS_80M`, the earlier default without it, is kept for comparisons.
 """
 
 from __future__ import annotations
@@ -211,12 +211,16 @@ POLAR_10M = WindowedLayerSpec(
 
 # Site01's stack (the first served scenario and its validation).
 C1_LAYERS: tuple[LayerSpec, ...] = (SITE01_TILE, POLAR_80M, POLAR_240M)
-# Every layer the resolver may choose from. The first three are C1_LAYERS (scripts index them). The global
-# layer is last and is chosen only where no other layer covers the point.
-LAYERS: tuple[LayerSpec, ...] = (*C1_LAYERS, *SITE_TILES_C3, GLOBAL_128)
-# Opt-in: the default layers plus the 10 m polar map, after the site tiles and before the global layer. The
-# default `LAYERS` leave it out, so every location keeps its default stack and horizon cache key.
-LAYERS_10M: tuple[LayerSpec, ...] = (*C1_LAYERS, *SITE_TILES_C3, POLAR_10M, GLOBAL_128)
+# Every layer the resolver may choose from. The first three are C1_LAYERS (scripts index them). The 10 m polar
+# map follows the site tiles: a site tile covers the same first 5 km, so a location on a tile keeps the tile
+# as its near field, and the 10 m map is the near field elsewhere on it (where it holds the 5 km cap). The
+# global layer is last and is chosen only where no other layer covers the point.
+LAYERS: tuple[LayerSpec, ...] = (*C1_LAYERS, *SITE_TILES_C3, POLAR_10M, GLOBAL_128)
+# The same list under the name it had while the 10 m map was opt-in.
+LAYERS_10M: tuple[LayerSpec, ...] = LAYERS
+# The earlier default, without the 10 m map: the 80 m polar map is the near field off the site tiles. Kept for
+# comparisons with results computed before the 10 m map was in the default.
+LAYERS_80M: tuple[LayerSpec, ...] = (*C1_LAYERS, *SITE_TILES_C3, GLOBAL_128)
 
 # The `use_to_m` defaults follow Barker et al. (2021): 5 m within 5 km, 80 m to 100 km, 240 m beyond.
 # Checked, with the maximum ray range, by scripts/horizon_convergence.py (docs/methodology.md section 3.2).

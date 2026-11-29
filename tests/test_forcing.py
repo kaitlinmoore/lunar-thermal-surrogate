@@ -317,18 +317,25 @@ def test_polar_facet_at_the_pole_itself_is_refused():
 
 
 def test_default_layers_are_the_terrain_layers():
-    """compute_forcing defaults to TERRAIN_LAYERS: the engine's LAYERS_10M, i.e. its
-    default layers in order with the 10 m polar map inserted before the global
-    layer."""
+    """compute_forcing defaults to TERRAIN_LAYERS: the engine's LAYERS_10M, the
+    same object as its default LAYERS, i.e. LAYERS_80M (the 80 m near field, the
+    engine's earlier default) in order with the 10 m polar map inserted before
+    the global layer."""
     import inspect
 
-    from lss.registry.terrain import GLOBAL_128, LAYERS, LAYERS_10M, POLAR_10M
+    from lss.registry.terrain import (
+        GLOBAL_128,
+        LAYERS,
+        LAYERS_10M,
+        LAYERS_80M,
+        POLAR_10M,
+    )
 
-    assert fm.TERRAIN_LAYERS is LAYERS_10M
+    assert fm.TERRAIN_LAYERS is LAYERS_10M and LAYERS_10M is LAYERS
     default = inspect.signature(compute_forcing).parameters["layers"].default
     assert default is fm.TERRAIN_LAYERS
-    assert POLAR_10M in fm.TERRAIN_LAYERS and POLAR_10M not in LAYERS
-    assert tuple(s for s in fm.TERRAIN_LAYERS if s is not POLAR_10M) == LAYERS
+    assert POLAR_10M in fm.TERRAIN_LAYERS and POLAR_10M not in LAYERS_80M
+    assert tuple(s for s in fm.TERRAIN_LAYERS if s is not POLAR_10M) == LAYERS_80M
     assert fm.TERRAIN_LAYERS[-1] is GLOBAL_128
 
 
@@ -710,11 +717,11 @@ def test_slope_matches_the_engine_slope_statistics(demo):
 
 @pytest.mark.data
 def test_polar_point_on_the_80m_map_has_its_earlier_facet():
-    """With the engine's default LAYERS (80 m near field) the point-frame aspect at
+    """With the engine's LAYERS_80M (80 m near field) the point-frame aspect at
     85 S 90 E is the one the forcing had before the engine's pixel-centre frame
     (288.99954 deg, to 1e-5), and the slope is unchanged (1.969769280922001 deg,
     exact). In the pixel centre's frame the aspect is 288.98443 deg."""
-    from lss.registry.terrain import LAYERS, POLAR_80M
+    from lss.registry.terrain import LAYERS_80M, POLAR_80M
 
     if not _have_data():
         pytest.skip("needs kernels and DEMs in LSS_DATA_DIR")
@@ -722,7 +729,7 @@ def test_polar_point_on_the_80m_map_has_its_earlier_facet():
     assert fc.layer == POLAR_80M.label
     assert fc.slope_deg == 1.969769280922001
     assert fc.aspect_deg == pytest.approx(288.99954, abs=1e-5)
-    f = compute_forcing(*POLAR, 1.0, START, a0=0.12, layers=LAYERS)
+    f = compute_forcing(*POLAR, 1.0, START, a0=0.12, layers=LAYERS_80M)
     assert f.facet == fc and f.terrain_layers[0]["label"] == POLAR_80M.label
 
 
