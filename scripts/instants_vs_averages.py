@@ -39,6 +39,11 @@ Usage::
 No held-out data: the points come from `sample_training_points` with a 50 km
 exclusion radius and pass `write_manifest`'s leakage check.
 
+The results in ``docs/methodology.md`` were taken with sampler version 1. A
+rerun draws with the current sampler (version 2: other points, windows moved
+to local midnight; dev fraction 0 here, since the comparison needs no dev
+split), and refuses a ``points.csv`` left by version 1.
+
 Written with AI assistance (Claude Code).
 """
 
@@ -153,7 +158,9 @@ def main() -> None:
     out = a.out
     out.mkdir(parents=True, exist_ok=True)
 
-    config = SamplingConfig(n_points=25, seed=SEED, bands=BANDS, n_windows=1)
+    config = SamplingConfig(
+        n_points=25, seed=SEED, bands=BANDS, n_windows=1, dev_fraction=0.0
+    )
     manifest = out / "points.csv"
     if not manifest.is_file():
         write_manifest(sample_training_points(config).rows, manifest, config)

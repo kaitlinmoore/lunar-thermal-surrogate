@@ -1,7 +1,8 @@
 """How fast the dataset builder runs, and how it scales across processes.
 
-Draws a small v1 manifest (48 points x 4 windows, fixed seed, all bands, at
-least 50 km from every held-out site; `sample_sites.write_manifest`), then:
+Draws a small manifest with the current sampler (48 points x 4 windows, fixed
+seed, all bands, at least 50 km from every held-out site;
+`sample_sites.write_manifest`), then:
 
 1. **Horizon stage** (`build_dataset.build(..., stage="horizons")`): one
    process, the ray-casting kernel on every core. Seconds per new horizon by
@@ -16,9 +17,9 @@ least 50 km from every held-out site; `sample_sites.write_manifest`), then:
    peak memory.
 3. Solve time and spin-up cycles against H and band.
 4. A device-hour estimate for the full run (6,000 points x 4 windows):
-   horizons from the per-layer times and the layer mix of the seed-0 v1
-   manifest; series from the best steady-state rate, with a 5-95% bootstrap
-   spread over the measured samples.
+   horizons from the per-layer times and the layer mix of the current
+   sampler's seed-0 manifest; series from the best steady-state rate, with a
+   5-95% bootstrap spread over the measured samples.
 
 Shared machine: before each timing run the script measures how busy the CPUs
 are over 5 s (from /proc/stat) and waits while more than ``--max-busy`` cores
@@ -37,6 +38,10 @@ Usage::
 
 No held-out data: the manifest writer refuses any point within 50 km of a
 site, and nothing is computed at the sites.
+
+The results in ``docs/methodology.md`` were taken with sampler version 1
+(2026-11-28, before version 2). A rerun draws with the current sampler, so
+its points, windows and layer mix differ.
 
 Written with AI assistance (Claude Code).
 """
@@ -60,6 +65,7 @@ import numpy as np
 
 from lunar_thermal import build_dataset as B
 from lunar_thermal.sample_sites import (
+    SAMPLER_VERSION,
     SamplingConfig,
     read_manifest,
     sample_training_points,
@@ -126,7 +132,7 @@ def layer_key(label: str) -> str:
 
 
 def near_field_mix(n_points: int = FULL_POINTS) -> Counter:
-    """Near-field layer counts of the seed-0 v1 manifest (resolver only)."""
+    """Near-field layer counts of the current sampler's seed-0 manifest (resolver only)."""
     res = sample_training_points(SamplingConfig(n_points=n_points, seed=0))
     return Counter(
         layer_key(json.loads(r.terrain_layers)[0]["label"])
@@ -338,7 +344,7 @@ def main() -> None:
     result["full_run_estimate"] = {
         "points": FULL_POINTS,
         "samples": n_full,
-        "near_field_mix_seed0_v1": dict(mix),
+        f"near_field_mix_seed0_v{SAMPLER_VERSION}": dict(mix),
         "horizon_device_hours": hz_hours,
         "horizon_device_hours_range": [hz_lo, hz_hi],
         "best_processes": P,
