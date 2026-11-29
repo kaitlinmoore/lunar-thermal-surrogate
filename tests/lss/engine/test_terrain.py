@@ -118,17 +118,27 @@ def test_resolver_site01_full_stack():
 
 
 def test_resolver_skips_site_tile_near_its_edge():
-    # 2 km inside the Site01 tile's left edge: rays would leave the 5 m map before 5 km
+    # 2 km inside the Site01 tile's left edge: rays would leave the 5 m map before 5 km, so the 10 m polar map
+    # is the near field (the 80 m map without it)
     lat, lon = latlon_from_ps(-17_000.0, -12_000.0)
     stack = reg.resolve(float(lat), float(lon))
+    assert stack.layers[0].spec.file_id == "ldem_83s_10m"
+    assert stack.fidelity().tier == FidelityTier.high
+    stack = reg.resolve(float(lat), float(lon), layers=reg.LAYERS_80M)
     assert stack.layers[0].spec.resolution_m == 80.0
     assert stack.fidelity().tier == FidelityTier.medium
 
 
 def test_resolver_polar_maps_only_and_unsupported():
-    s85 = reg.resolve(-85.0, 30.0)
-    assert [sl.spec.resolution_m for sl in s85.layers] == [80.0, 240.0]
-    assert s85.layers[0].max_range_m == 100_000.0 and s85.layers[-1].max_range_m == reg.MAX_RANGE_M
+    s85 = reg.resolve(-85.0, 30.0)  # on the 10 m map: it to 5 km, then the 80 m and 240 m maps
+    assert [(sl.spec.resolution_m, sl.max_range_m) for sl in s85.layers] == [
+        (10.0, 5_000.0),
+        (80.0, 100_000.0),
+        (240.0, reg.MAX_RANGE_M),
+    ]
+    s82 = reg.resolve(-82.0, 0.0)  # off the 10 m map: the 80 m map is the near field
+    assert [sl.spec.resolution_m for sl in s82.layers] == [80.0, 240.0]
+    assert s82.layers[0].max_range_m == 100_000.0 and s82.layers[-1].max_range_m == reg.MAX_RANGE_M
     s74 = reg.resolve(-74.0, 30.0)  # the 240 m map holds the whole 400 km ray range
     assert [(sl.spec.resolution_m, sl.max_range_m) for sl in s74.layers] == [(240.0, reg.MAX_RANGE_M)]
     s70 = reg.resolve(-70.0, 30.0)  # it does not: the global layer beyond its full reach
